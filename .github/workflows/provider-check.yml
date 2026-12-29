@@ -4,6 +4,10 @@ name: Provider key check
 # Actions → Provider key check → Run workflow
 on:
   workflow_dispatch:
+  # تشغيل تجريبي عند تعديل الملف نفسه فقط (حتى لا يستهلك الكوتة تلقائيًا)
+  push:
+    paths:
+      - ".github/workflows/provider-check.yml"
 
 jobs:
   check:

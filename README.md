@@ -1,7 +1,8 @@
 # عبدالله عباس | أسعار الذهب
 
 لوحة أسعار عربية (RTL) بهوية ذهبية داكنة تعرض الذهب والفضة والعملات وأسعار الأوقية والفجوة السعرية، مبنية على
-React + Vite + Tailwind في الواجهة، وExpress + tRPC + Drizzle في الخلف.
+React + Vite + Tailwind في الواجهة، وExpress (REST) في الخلف، بدون قاعدة بيانات ولا خدمات خارجية
+للتخزين — كل شيء يعمل من ملفات داخل مجلد واحد، والموقع PWA قابل للتثبيت ويعمل بدون اتصال.
 
 ## المميزات الحالية
 
@@ -13,6 +14,10 @@ React + Vite + Tailwind في الواجهة، وExpress + tRPC + Drizzle في ا
 - شارت صغير (sparkline) من نقاط سعرية **حقيقية** تُجمّع على الخادم، ولا يُرسم قبل تجمّع سجل كافٍ.
 - **سجل أسعار وشارت تفاعلي** (يوم / 7 أيام / 30 يوم) من بيانات محفوظة فعليًا، مع أعلى/أدنى/التغير خلال الفترة.
 - **تنبيهات أسعار عبر Web Push**: تختار المؤشر والهدف (فوق/تحت) ويوصلك إشعار على جهازك — بدون حساب ولا بريد.
+- **PWA + مشاركة احترافية**: manifest وأيقونات وmaskable، صورة OG 1200×630، `robots.txt` و`sitemap.xml`،
+  وشاشة «بدون اتصال» مع آخر أسعار محفوظة.
+- **جولة إنتاجية**: Helmet/CSP، ضغط، كاش أصول دائم، 404 حقيقية، فحص `/api/health`، إيقاف آمن،
+  صورة Docker غير جذرية + `deploy/` لـ Caddy/Nginx ونسخ احتياطي للمجلد.
 
 ## التشغيل على جهازك
 
@@ -69,7 +74,8 @@ pnpm dev                    # http://localhost:3000
 | `HISTORY_MIN_SAMPLE_GAP_SECONDS` | أقل مدة بين قراءتين في السجل | `60` |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | مفاتيح Push (اختياري؛ تُولَّد تلقائيًا وتُحفظ في `data/push.json`) | — |
 | `PORT` | بورت الخادم | `3000` |
-| `DATABASE_URL` وغيرها | مطلوبة فقط لتسجيل الدخول/قاعدة البيانات (مرحلة قادمة) | — |
+| `PUBLIC_ORIGIN` | العنوان الكامل للموقع (`https://example.com`) — يُستخدم في canonical وOG و`sitemap.xml`. لو تُرك فارغًا يُستنتج من رؤوس الطلب | — |
+| `TRUST_PROXY` | عدد طبقات البروكسي الموثوقة (`1` خلف Caddy/Nginx/Cloudflare، `0` لتعطيلها) | `1` |
 
 > `.env` مستثنى من Git (`/.env` في `.gitignore`) — المفتاح يبقى على جهازك/سيرفرك فقط ولا يُرفع للمستودع.
 
@@ -97,6 +103,7 @@ pnpm check:provider
 ## الأوامر
 
 ```bash
+pnpm assets     # توليد الأيقونات وصورة المشاركة وmanifest (يُشغَّل تلقائيًا داخل Docker)
 pnpm dev        # تطوير (Express + Vite middleware)
 pnpm build      # بناء الواجهة + حزمة الخادم
 pnpm start      # تشغيل الإنتاج من dist
@@ -169,12 +176,16 @@ client/            واجهة React (Vite + Tailwind)
   src/pages/       الصفحات (Home هو لوحة السوق)
   src/components/market/  عناصر الأسعار المشتركة (شارت، حركة السعر، حالة المصدر)
   src/hooks/       useMarketPrices (تحديث تلقائي) · usePriceHistory (سجل الشارت)
-server/            Express + tRPC
+server/
+  _core/index.ts   نقطة التشغيل: REST (/api/...)، robots/sitemap، إيقاف آمن، فحوص بدء التشغيل
+  _core/http.ts    رؤوس الأمان (Helmet + CSP)، الضغط، كاش الأصول، تقديم dist، 404 حقيقية
+  _core/origin.ts  استبدال %PUBLIC_ORIGIN% بالعنوان الصحيح وقت العرض
   marketPrices.ts  مزوّد الأسعار + كاش + تهدئة الفشل
   priceHistory.ts  حفظ القراءات وتجميعها للشارت (ملفات JSONL)
   alerts.ts        اشتراكات Web Push وقواعد التنبيهات
 shared/            العقد المشترك بين الواجهة والخادم (أنواع + بيانات تجريبية)
-drizzle/           مخطط قاعدة البيانات والترحيلات
+scripts/           make-assets.mjs (أيقونات/OG) · check-provider.ts · backup-data.sh
+deploy/            docker-compose + Caddyfile + nginx.conf + .env.example
 ```
 
 > ملاحظة: مجلد `client/src/components/ui` يحتوي فقط مكوّنات shadcn المستخدمة فعليًا.
@@ -193,13 +204,59 @@ pnpm test
 
 ## النشر
 
+### أسرع طريقة: Docker Compose + Caddy (SSL تلقائي)
+
 ```bash
-docker build -t abdullahgold .
-docker run -p 3000:3000 --env-file .env abdullahgold
+cp deploy/.env.example deploy/.env   # عدّل SITE_ADDRESS وPUBLIC_ORIGIN والمفتاح
+docker compose -f deploy/docker-compose.yml up -d
 ```
 
-`Dockerfile` يبني الواجهة والخادم معًا ويشغّل `dist/index.js` على المنفذ 3000. أي منصة تدعم Docker
-(Fly.io / Railway / VPS + Nginx) تكفي. لا تضع `DAHAB_ELYOUM_API_KEY` في أي متغير يبدأ بـ `VITE_` حتى لا يصل للمتصفح.
+- `deploy/docker-compose.yml`: خدمة `app` (غير جذرية، HEALTHCHECK، وحدة تخزين `gold-data` على `/app/data`)
+  + خدمة `caddy` تصدر شهادة SSL تلقائيًا وتضغط الردود. المنفذ 3000 لا يُفتح للخارج.
+- `deploy/Caddyfile` لـ Caddy، و`deploy/nginx.conf` بديل جاهز لو عندك Nginx + certbot.
+- الصورة تُبنى من `Dockerfile` على ثلاث مراحل (بناء → اعتماديات إنتاج فقط → صورة تشغيل `node` غير جذرية مع `tini`).
+
+### بدون Compose
+
+```bash
+docker build -t abdullahgold .
+docker run -d --name gold -p 3000:3000 -v gold-data:/app/data --env-file .env abdullahgold
+```
+
+### صورة جاهزة من GitHub
+
+`.github/workflows/deploy.yml` يبني الصورة على كل push إلى `main` ويدفعها إلى
+`ghcr.io/aimood2030-sudo/gold:latest` (+ وسم بالـsha) بعد **smoke test** حقيقي داخل الحاوية
+(`/api/health` + الصفحة الرئيسية). لو أضفت الأسرار `DEPLOY_HOST` / `DEPLOY_USER` / `DEPLOY_SSH_KEY`
+والمتغير `SSH_DEPLOY=true` يتم سحب الصورة وإعادة التشغيل على السيرفر تلقائيًا.
+
+### النسخ الاحتياطي
+
+```bash
+DATA_DIR=/srv/gold/data BACKUP_DIR=/srv/backups ./scripts/backup-data.sh
+```
+
+يحفظ `data/` كملف `tar.gz` (صلاحيات 600) ويحتفظ بآخر 14 نسخة. جدوله في cron:
+
+```cron
+0 3 * * * cd /srv/gold && DATA_DIR=./data BACKUP_DIR=/srv/backups ./scripts/backup-data.sh
+```
+
+### الفحوص بعد النشر
+
+| الرابط | المتوقع |
+| --- | --- |
+| `/api/health` | `status: ok` مع `checks` (المجلد قابل للكتابة، المفتاح موجود، العنوان العام مضبوط) |
+| `/robots.txt` و`sitemap.xml` | يعملان تلقائيًا بالعنوان الصحيح بدون إعادة بناء |
+| `/manifest.webmanifest` | أيقونات 192/512 + maskable، اتجاه rtl، وضع standalone |
+
+### ملاحظات إنتاجية
+
+- **الأمان:** Helmet (CSP في الإنتاج فقط، بدون HSTS في التطوير)، منع التضمين في iframe، وضغط gzip.
+- **الكاش:** أصول `assets/*` تُخدم بسنة كاملة `immutable`، أما `index.html` و`sw.js` فبـ`no-cache`.
+- **بلا اتصال:** Service Worker يخزّن قشرة الموقع ويعرض `offline.html` لو انقطعت الشبكة، ويعيد آخر أسعار محفوظة.
+- **الإيقاف الآمن:** SIGTERM يغلق السيرفر خلال 10 ثوانٍ (مهم مع Docker و`up -d`).
+- لا تضع `DAHAB_ELYOUM_API_KEY` في أي متغير يبدأ بـ `VITE_` حتى لا يصل للمتصفح.
 
 ## CI
 
@@ -207,5 +264,5 @@ docker run -p 3000:3000 --env-file .env abdullahgold
 
 ## الخطوات القادمة
 
-راجع `ROADMAP.md` — الأولويات التالية: تاريخ الأسعار في قاعدة البيانات وشارتات حقيقية، تنبيهات الأسعار،
-PWA، لوحة أدمن، ثم SEO/prerender.
+راجع `ROADMAP.md` — الأولويات التالية: مصدر أخبار رسمي (بدل الملخصات المحذوفة)، لوحة أدمن للمحتوى،
+توسيع الصفحات (مقالات/أسعار يومية) لتحسين SEO، ثم اختبارات E2E للمتصفح.

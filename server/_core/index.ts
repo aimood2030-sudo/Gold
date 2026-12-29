@@ -1,18 +1,21 @@
 import "dotenv/config";
 import express from "express";
 import { createServer } from "http";
-import { createExpressMiddleware } from "@trpc/server/adapters/express";
+import path from "node:path";
 import { alertsStatus, evaluateAlerts, registerAlertRoutes } from "../alerts";
-import { getHistory, getHistoryStatus, recordSample } from "../priceHistory";
 import { getMarketPrices, getMarketPricesDebug, msSinceLastPriceRequest, notePriceRequest, onFreshReading } from "../marketPrices";
-import { appRouter } from "../routers";
-import { createContext } from "./context";
-import { registerOAuthRoutes } from "./oauth";
-import { publicPlatformScript } from "./publicConfig";
-import { serveStatic, setupVite } from "./vite";
+import { getHistory, getHistoryStatus, historyDir, recordSample } from "../priceHistory";
+import { applySecurity, robotsTxt, runStartupChecks, serveStatic, sitemapXml, type Diagnostics } from "./http";
+import { setupVite } from "./vite";
+
+const isDevelopment = process.env.NODE_ENV === "development";
+
+function dataDir(): string {
+  return process.env.DATA_DIR || path.join(process.cwd(), "data");
+}
 
 /**
- * المزوّد يتحقق كل فترة فقط إذا كان فيه نشاط على الموقع، حتى لا نستهلك الكوتة
+ * المزوّد يُستقصى كل فترة فقط أثناء وجود نشاط على الموقع، حتى لا تُستهلك الكوتة
  * أثناء عدم وجود زوار. القيمة بالدقائق ويمكن تعطيلها بـ 0.
  */
 function startPriceSampler(): void {
@@ -21,7 +24,6 @@ function startPriceSampler(): void {
   const intervalMs = Math.max(1, minutes) * 60_000;
 
   const timer = setInterval(() => {
-    // لا نشاط في آخر دورتين → لا داعي لنداء المزوّد
     if (msSinceLastPriceRequest() > 2 * intervalMs) return;
     void getMarketPrices();
   }, intervalMs);
@@ -31,11 +33,16 @@ function startPriceSampler(): void {
 async function startServer() {
   const app = express();
   const server = createServer(app);
-  // Configure body parser with larger size limit for file uploads
-  app.use(express.json({ limit: "1mb" }));
-  app.use(express.urlencoded({ limit: "1mb", extended: true }));
+  const diagnostics: Diagnostics = runStartupChecks(dataDir());
 
-  // كل قراءة جديدة من المزوّد تُسجَّل في السجل وتُقيَّم عليها تنبيهات الأسعار
+  // خلف Nginx/Caddy: نثق ببروكسي واحد حتى يصل IP الحقيقي للـ rate limit والسجلات
+  if (process.env.TRUST_PROXY !== "0") app.set("trust proxy", 1);
+
+  applySecurity(app);
+  app.use(express.json({ limit: "256kb" }));
+  app.use(express.urlencoded({ limit: "256kb", extended: true }));
+
+  // كل قراءة جديدة من المزوّد تُحفظ في السجل وتُقيَّم عليها التنبيهات
   onFreshReading(payload => {
     void recordSample(payload);
     void evaluateAlerts(payload);
@@ -44,22 +51,28 @@ async function startServer() {
   app.get("/api/health", async (_req, res) => {
     const prices = getMarketPricesDebug();
     const history = await getHistoryStatus();
-    res.json({
-      status: "ok",
+    res.set("Cache-Control", "no-store").json({
+      status: diagnostics.dataDirWritable || !diagnostics.production ? "ok" : "degraded",
       uptimeSeconds: Math.round(process.uptime()),
+      checks: {
+        dataDirWritable: diagnostics.dataDirWritable,
+        historyDir: historyDir(),
+        publicOrigin: diagnostics.publicOrigin,
+        trustProxy: app.get("trust proxy") ?? false,
+      },
       prices: {
         providerConfigured: prices.providerConfigured,
         hasCachedReading: prices.hasCachedReading,
         cacheAgeSeconds: prices.cacheAgeSeconds,
         lastError: prices.lastError,
+        failureCooldownSeconds: prices.failureCooldownSeconds,
       },
-      history: { totalSamples: history.totalSamples, lastSampleAt: history.lastSampleAt },
+      history: { totalSamples: history.totalSamples, daysStored: history.daysStored, lastSampleAt: history.lastSampleAt },
       alerts: alertsStatus(),
     });
   });
 
-  // ?refresh=1 يتجاهل الكاش الحديث (زر التحديث اليدوي)
-  // ?debug=1 يضيف تشخيص المزوّد: هل المفتاح مضبوط، عمر الكاش، آخر خطأ
+  // ?refresh=1 يتجاهل الكاش الحديث (زر التحديث اليدوي) · ?debug=1 يضيف تشخيص المزوّد
   app.get("/api/market-prices", async (req, res) => {
     res.set("Cache-Control", "no-store");
     notePriceRequest();
@@ -90,20 +103,15 @@ async function startServer() {
 
   registerAlertRoutes(app);
 
-  app.get("/api/platform/config.js", (_req, res) => {
-    res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
+  // SEO: يُولَّد وقت الطلب حتى يعمل مع أي دومين بدون إعادة بناء
+  app.get("/robots.txt", (req, res) => {
+    res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(robotsTxt(req));
   });
-  registerOAuthRoutes(app);
-  // tRPC API
-  app.use(
-    "/api/trpc",
-    createExpressMiddleware({
-      router: appRouter,
-      createContext,
-    })
-  );
-  // development mode uses Vite, production mode uses static files
-  if (process.env.NODE_ENV === "development") {
+  app.get("/sitemap.xml", (req, res) => {
+    res.type("application/xml").set("Cache-Control", "public, max-age=3600").send(sitemapXml(req));
+  });
+
+  if (isDevelopment) {
     await setupVite(app, server);
   } else {
     serveStatic(app);
@@ -111,11 +119,28 @@ async function startServer() {
 
   const port = Number(process.env.PORT || "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
-  server.on("error", error => { console.error("Server failed:", error.message); process.exit(1); });
+
+  server.on("error", error => {
+    console.error("Server failed:", error.message);
+    process.exit(1);
+  });
+
   server.listen(port, "0.0.0.0", () => {
-    console.log(`Server listening on port ${port}`);
+    console.log(`Server listening on port ${port} (${isDevelopment ? "development" : "production"})`);
     startPriceSampler();
   });
+
+  // إغلاق لطيف: نترك الطلبات الجارية تنتهي قبل الخروج (مهم مع Docker/Kubernetes)
+  const shutdown = (signal: string) => {
+    console.log(`[Server] ${signal} — إغلاق تدريجي...`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
 }
 
-startServer().catch(error => { console.error(error); process.exit(1); });
+startServer().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

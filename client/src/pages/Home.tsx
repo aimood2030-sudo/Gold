@@ -4,7 +4,6 @@ import { useMarketPrices } from "@/hooks/useMarketPrices";
 import type { MarketPriceRow } from "@shared/marketPrices";
 import {
   Activity,
-  BarChart3,
   Calculator,
   Check,
   ChevronLeft,
@@ -12,11 +11,9 @@ import {
   Clock3,
   Globe2,
   Landmark,
-  Newspaper,
   RefreshCw,
   Scale,
   Signal,
-  TrendingUp,
   Wifi,
 } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
@@ -41,11 +38,6 @@ function changeLabel(row?: MarketPriceRow) {
   return `${row.up ? "+" : "−"}${Math.abs(row.change).toFixed(2)}%`;
 }
 
-const newsItems = [
-  { tag: "تحليل السوق", title: "الفجوة بين السعر المحلي والعالمي تظل المؤشر الأوضح لحركة الذهب", time: "منذ 18 دقيقة", impact: "تأثير محايد" },
-  { tag: "ذهب عالمي", title: "الأوقية العالمية تتحرك مع الدولار والعوائد قبل افتتاح الأسواق", time: "منذ 42 دقيقة", impact: "تأثير صاعد" },
-  { tag: "نصيحة اليوم", title: "قبل شراء سبيكة، قارن سعر الجرام بالمصنعية وسهولة إعادة البيع", time: "اليوم", impact: "للقراءة" },
-];
 
 export default function Home() {
   const { prices, loading, refreshing, error, lastFetchedAt, autoRefresh, setAutoRefresh, refresh } = useMarketPrices();
@@ -56,6 +48,9 @@ export default function Home() {
   const [making, setMaking] = useState("80");
   const [stamp, setStamp] = useState("15");
   const [tax, setTax] = useState("14");
+  const [side, setSide] = useState<"buy" | "sell">("buy");
+  const [calcMode, setCalcMode] = useState<"weight" | "budget">("weight");
+  const [budgetInput, setBudgetInput] = useState("25000");
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -65,13 +60,23 @@ export default function Home() {
   const featured = useMemo(() => prices.gold.slice(0, 4), [prices.gold]);
   const heroRow = prices.gold[1] ?? prices.gold[0];
   const lastUpdated = updatedLabel(prices.updatedAt);
+  // الحاسبة: سعر البيع للجمهور عند الشراء، وسعر الشراء عند إعادة البيع من العميل
+  const baseRow =
+    barType === "coin" ? prices.gold.find(row => row.label === "الجنيه الذهب") ?? prices.gold[1] : prices.gold[0];
+  // الجنيه الذهب = 8 جرام عيار 21، فنسعّر الجرام بسعر الجنيه ÷ 8
+  const gramDivisor = barType === "coin" ? 8 : 1;
+  const unitPrice = ((side === "buy" ? baseRow?.sell : baseRow?.buy) ?? 0) / gramDivisor;
+  const perGramMaking = (Number(making) || 0) + (Number(stamp) || 0);
+  const taxRate = (Number(tax) || 0) / 100;
   const weight = Number(barWeight) || 0;
-  const baseRow = barType === "coin" ? prices.gold.find(row => row.label === "الجنيه الذهب") ?? prices.gold[1] : prices.gold[0];
-  const gramPrice = barType === "coin" ? (baseRow?.buy ?? 0) / 8 : baseRow?.buy ?? 0;
-  const metalValue = barType === "coin" ? (baseRow?.buy ?? 0) * (weight / 8) : gramPrice * weight;
-  const extras = barType === "coin" ? 0 : (Number(making) + Number(stamp)) * weight;
-  const totalBeforeTax = metalValue + extras;
-  const finalEstimate = totalBeforeTax * (1 + (Number(tax) || 0) / 100);
+  const budget = Number(budgetInput) || 0;
+  // الضريبة في مصر تُحسب على المصنعية والدمغة، وليس على قيمة المعدن
+  const payablePerGram = side === "buy" ? unitPrice + perGramMaking * (1 + taxRate) : unitPrice;
+  const metalValue = unitPrice * weight;
+  const extrasValue = side === "buy" ? perGramMaking * weight : 0;
+  const vatValue = side === "buy" ? extrasValue * taxRate : 0;
+  const finalEstimate = side === "buy" ? metalValue + extrasValue + vatValue : metalValue;
+  const gramsForBudget = payablePerGram > 0 ? budget / payablePerGram : 0;
   const selectedCurrency = prices.currencies.filter(row => !row.label.includes("الصاغة"));
   const intervalMinutes = Math.round(Math.max(30, prices.freshness.autoRefreshSeconds || 60) / 60);
 
@@ -95,7 +100,6 @@ export default function Home() {
             <a href="#ounce" onClick={() => setMenuOpen(false)}>الأوقية</a>
             <a href="#calculator" onClick={() => setMenuOpen(false)}>الحاسبة</a>
             <a href="#banks" onClick={() => setMenuOpen(false)}>البنوك</a>
-            <a href="#news" onClick={() => setMenuOpen(false)}>الأخبار</a>
           </nav>
           <button className={`refresh-button ${refreshing ? "is-loading" : ""}`} onClick={refresh} disabled={refreshing}>
             <RefreshCw size={16} />
@@ -225,11 +229,69 @@ export default function Home() {
             <MarketFreshnessBadge freshness={prices.freshness} now={now} />
           </div>
           <div id="calculator" className="tool-panel calculator-panel">
-            <div className="tool-heading"><div><span className="section-kicker">06 / الحاسبة</span><h2>حاسبة الجنيه والسبائك</h2><p>احسب قيمة الوزن قبل المصنعية والضريبة.</p></div><Calculator size={28} /></div>
-            <div className="calc-tabs"><button className={barType === "bar" ? "active" : ""} onClick={() => setBarType("bar")}>سبيكة 24K</button><button className={barType === "coin" ? "active" : ""} onClick={() => setBarType("coin")}>جنيه 21K</button></div>
-            <label className="field-label">الوزن <select value={barWeight} onChange={event => setBarWeight(event.target.value)}><option value="1">1 جرام</option><option value="2.5">2.5 جرام</option><option value="5">5 جرام</option><option value="10">10 جرام</option><option value="20">20 جرام</option><option value="50">50 جرام</option><option value="100">100 جرام</option></select></label>
-            <div className="calc-fields"><label className="field-label">مصنعية / جرام<input value={making} onChange={event => setMaking(event.target.value)} inputMode="decimal" /></label><label className="field-label">دمغة / جرام<input value={stamp} onChange={event => setStamp(event.target.value)} inputMode="decimal" /></label><label className="field-label">ضريبة %<input value={tax} onChange={event => setTax(event.target.value)} inputMode="decimal" /></label></div>
-            <div className="calc-result"><span>السعر التقديري النهائي</span><strong>{money(finalEstimate)} <i>ج.م</i></strong><small>قيمة الذهب {money(metalValue)} + الإضافات والضريبة</small></div>
+            <div className="tool-heading"><div><span className="section-kicker">06 / الحاسبة</span><h2>حاسبة الجنيه والسبائك</h2><p>المصنعية والدمغة تُضاف للجرام، والضريبة على المصنعية فقط.</p></div><Calculator size={28} /></div>
+
+            <div className="calc-tabs">
+              <button className={barType === "bar" ? "active" : ""} onClick={() => setBarType("bar")}>سبيكة 24K</button>
+              <button className={barType === "coin" ? "active" : ""} onClick={() => setBarType("coin")}>جنيه 21K</button>
+            </div>
+            <div className="calc-tabs calc-tabs-side">
+              <button className={side === "buy" ? "active" : ""} onClick={() => setSide("buy")}>أنا بشتري</button>
+              <button className={side === "sell" ? "active" : ""} onClick={() => setSide("sell")}>أنا ببيع</button>
+            </div>
+
+            <div className="calc-tabs calc-tabs-side">
+              <button className={calcMode === "weight" ? "active" : ""} onClick={() => setCalcMode("weight")}>عندي وزن</button>
+              <button className={calcMode === "budget" ? "active" : ""} onClick={() => setCalcMode("budget")}>عندي مبلغ</button>
+            </div>
+
+            {calcMode === "weight" ? (
+              <label className="field-label">الوزن
+                <select value={barWeight} onChange={event => setBarWeight(event.target.value)}>
+                  <option value="1">1 جرام</option>
+                  <option value="2.5">2.5 جرام</option>
+                  <option value="5">5 جرام</option>
+                  <option value="10">10 جرام</option>
+                  <option value="20">20 جرام</option>
+                  <option value="50">50 جرام</option>
+                  <option value="100">100 جرام</option>
+                </select>
+              </label>
+            ) : (
+              <label className="field-label">المبلغ المتاح (ج.م)
+                <input value={budgetInput} onChange={event => setBudgetInput(event.target.value)} inputMode="decimal" placeholder="مثال: 25000" />
+              </label>
+            )}
+
+            {side === "buy" && (
+              <div className="calc-fields">
+                <label className="field-label">مصنعية / جرام<input value={making} onChange={event => setMaking(event.target.value)} inputMode="decimal" /></label>
+                <label className="field-label">دمغة / جرام<input value={stamp} onChange={event => setStamp(event.target.value)} inputMode="decimal" /></label>
+                <label className="field-label">ضريبة على المصنعية %<input value={tax} onChange={event => setTax(event.target.value)} inputMode="decimal" /></label>
+              </div>
+            )}
+
+            {calcMode === "weight" ? (
+              <div className="calc-result">
+                <span>{side === "buy" ? "إجمالي الشراء التقديري" : "المتوقع عند البيع"}</span>
+                <strong>{money(finalEstimate)} <i>ج.م</i></strong>
+                <small>
+                  {side === "buy"
+                    ? `المعدن ${money(metalValue)} + مصنعية ودمغة ${money(extrasValue)} + ضريبة ${money(vatValue)}`
+                    : `${money(weight)} جرام × سعر الشراء ${money(unitPrice)}`}
+                </small>
+              </div>
+            ) : (
+              <div className="calc-result">
+                <span>{side === "buy" ? "تقدر تشتري بـ" : "تقدر تبيع مقابل"}</span>
+                <strong>{gramsForBudget.toFixed(2)} <i>جرام</i></strong>
+                <small>
+                  {side === "buy"
+                    ? `بعد إضافة ${money(perGramMaking)} ج.م/جرام مصنعية ودمغة وضريبة على ${money(budget)} ج.م`
+                    : `بسعر الشراء الحالي ${money(unitPrice)} ج.م/جرام مقابل ${money(budget)} ج.م`}
+                </small>
+              </div>
+            )}
           </div>
         </section>
 
@@ -241,11 +303,6 @@ export default function Home() {
 
         <AlertPanel priceRows={[...prices.gold, ...prices.silver, ...prices.currencies]} />
 
-        <section id="news" className="container news-section">
-          <SectionHeading kicker="08 / الأخبار" title="أخبار الذهب" hint="ملخصات قصيرة لحركة السوق" freshness={prices.freshness} now={now} />
-          <div className="news-grid">{newsItems.map((item, index) => <article className="news-card" key={item.title}><div className="news-icon">{index === 0 ? <BarChart3 size={18} /> : index === 1 ? <TrendingUp size={18} /> : <Newspaper size={18} />}</div><span className="news-tag">{item.tag}</span><h3>{item.title}</h3><div className="news-meta"><span>{item.time}</span><b>{item.impact}</b></div></article>)}</div>
-          <p className="news-disclaimer">الأخبار الحالية ملخصات تحريرية توضيحية. عند إضافة مصدر أخبار رسمي سيتم عرض الرابط وتاريخ النشر لكل خبر.</p>
-        </section>
 
         <section id="gap" className="container gap-section">
           <div className="gap-copy"><span className="section-kicker">04 / قراءة السوق</span><h2>الفجوة السعرية</h2><p>مقارنة سريعة بين سعر الذهب المحلي والسعر العالمي المحسوب بالجنيه المصري.</p><div className="gap-number"><strong>{prices.premium.gapPercent.toFixed(2)}%</strong><span>فجوة محلية</span></div></div>
@@ -253,7 +310,18 @@ export default function Home() {
         </section>
       </main>
 
-      <footer className="site-footer"><div className="container footer-inner"><div className="footer-brand"><span className="brand-mark"><span>ع</span></span><div><strong>عبدالله عباس</strong><small>لوحة أسعار واضحة للسوق</small></div></div><div className="footer-right"><span><Activity size={15} /> تحديث مستمر</span><span>© 2026 عبدالله عباس</span></div></div></footer>
+      <footer className="site-footer">
+        <div className="container footer-legal">
+          <div>
+            <h3>خصوصية الموقع</h3>
+            <p>لا نطلب تسجيل دخول ولا نجمع بيانات شخصية. الاشتراك في التنبيهات يحفظ عنوان الاشتراك (endpoint) على سيرفر الموقع فقط لإرسال إشعار عند بلوغ السعر، ويمكنك إلغاء الاشتراك من زر «إلغاء التنبيهات» أو من إعدادات المتصفح. لا نستخدم أي أدوات تتبع إعلانية.</p>
+          </div>
+          <div>
+            <h3>إخلاء مسؤولية</h3>
+            <p>الأسعار معروضة للاسترشاد فقط وقد تتأخر أو تختلف عن السوق المحلي، وليست نصيحة استثمارية أو عرضًا ملزمًا للبيع أو الشراء. تأكد من السعر النهائي والمصنعية والدمغة مع التاجر قبل أي عملية.</p>
+          </div>
+        </div>
+<div className="container footer-inner"><div className="footer-brand"><span className="brand-mark"><span>ع</span></span><div><strong>عبدالله عباس</strong><small>لوحة أسعار واضحة للسوق</small></div></div><div className="footer-right"><span><Activity size={15} /> تحديث مستمر</span><span>© 2026 عبدالله عباس</span></div></div></footer>
     </div>
   );
 }

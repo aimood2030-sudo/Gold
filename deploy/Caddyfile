@@ -1,0 +1,36 @@
+# Caddy يعمل كثاني طبقة: شهادة SSL تلقائية + ضغط + رؤوس احتياطية.
+# SITE_ADDRESS يأتي من متغير البيئة (مثال: gold.example.com أو example.com, www.example.com).
+# لو تُرك فارغًا يستخدم localhost (شهادة محلية للتجربة فقط).
+
+{
+	email {$ACME_EMAIL:admin@example.com}
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "geolocation=(), microphone=(), camera=()"
+	}
+
+	# التطبيق نفسه يضبط كاش الأصول الدائمة (immutable) وno-cache للـHTML
+	reverse_proxy app:3000 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+		header_up X-Real-IP {remote_host}
+	}
+
+	log {
+		output file /data/access.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+		format console
+	}
+}

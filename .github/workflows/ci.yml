@@ -43,3 +43,19 @@ jobs:
 
       - name: Production build
         run: pnpm build
+
+      # يتأكد أن نقطة التشغيل نفسها تعمل: REST، الصفحة، robots، و404 حقيقية
+      - name: Smoke test server
+        run: |
+          PORT=3100 DATA_DIR=/tmp/gold-ci NODE_ENV=production node dist/index.js &
+          SRV=$!
+          trap 'kill $SRV 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3100/api/health > /tmp/health.json; then break; fi
+            sleep 1
+          done
+          grep -q '"status":"ok"' /tmp/health.json
+          curl -fsS http://127.0.0.1:3100/ | grep -q 'manifest.webmanifest'
+          curl -fsS http://127.0.0.1:3100/robots.txt | grep -q 'Sitemap:'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/no-such-page)" = "404"
+          echo "smoke ok"

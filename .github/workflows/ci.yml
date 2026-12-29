@@ -28,6 +28,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Guard - never commit .env
+        run: |
+          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+            echo "::error::.env is tracked. Remove it (git rm --cached .env) and use repository secrets instead."
+            exit 1
+          fi
+
       - name: Type check
         run: pnpm check
 

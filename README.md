@@ -34,6 +34,17 @@ pnpm dev                  # http://localhost:3000
 
 > `.env` مستثنى من Git (`/.env` في `.gitignore`) — المفتاح يبقى على جهازك/سيرفرك فقط ولا يُرفع للمستودع.
 
+### الأسرار (Secrets)
+
+| المكان | كيف |
+| --- | --- |
+| جهازك | `.env` محليًا (مستثنى من Git) |
+| GitHub Actions | Settings → Secrets and variables → Actions → **New repository secret** باسم `DAHAB_ELYOUM_API_KEY`، وتستخدمه في أي workflow كـ `${{ secrets.DAHAB_ELYOUM_API_KEY }}` |
+| منصة النشر (VPS / Railway / Fly) | متغير بيئة على المنصة نفسه — هو اللي يغذّي التطبيق الشغّال |
+
+ممنوع عمل commit لملف `.env`: خطوة `Guard - never commit .env` في CI تفشل لو حصل ده،
+وأي مفتاح يُرفع لازم يُدوَّر (rotate) فورًا.
+
 ### التحقق من مفتاح المزوّد
 
 ```bash

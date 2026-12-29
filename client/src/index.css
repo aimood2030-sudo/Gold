@@ -1,6 +1,17 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* IBM Plex Sans Arabic مُستضاف محليًا (عبر @fontsource) بدل الاعتماد على خطوط النظام.
+   نحمّل مجموعتي المحارف العربية واللاتينية لأن الأرقام والرموز لاتينية. */
+@import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";
+@import "@fontsource/ibm-plex-sans-arabic/arabic-500.css";
+@import "@fontsource/ibm-plex-sans-arabic/arabic-600.css";
+@import "@fontsource/ibm-plex-sans-arabic/arabic-700.css";
+@import "@fontsource/ibm-plex-sans-arabic/latin-400.css";
+@import "@fontsource/ibm-plex-sans-arabic/latin-500.css";
+@import "@fontsource/ibm-plex-sans-arabic/latin-600.css";
+@import "@fontsource/ibm-plex-sans-arabic/latin-700.css";
+
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -16,7 +27,7 @@
   --color-muted-foreground: var(--muted-foreground);
 }
 
-:root { --radius: 0.7rem; --background: #0b0b0d; --foreground: #f6f1e8; --card: #121214; --primary: #d9a441; --primary-foreground: #0b0b0d; --border: rgba(220, 181, 91, .16); --muted-foreground: #9c968b; }
+:root { color-scheme: dark; --radius: 0.7rem; --background: #0b0b0d; --foreground: #f6f1e8; --card: #121214; --primary: #d9a441; --primary-foreground: #0b0b0d; --border: rgba(220, 181, 91, .16); --muted-foreground: #9c968b; }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; background: #0b0b0d; }
 body { margin: 0; min-width: 320px; background: #0b0b0d; color: var(--foreground); font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif; }
@@ -82,3 +93,32 @@ button { border: 0; }
 
 @media (max-width: 850px) { .tools-grid { grid-template-columns: 1fr; } .news-grid { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 620px) { .tools-grid { gap: 12px; padding-bottom: 56px; } .tool-panel { padding: 18px; } .tool-heading h2 { font-size: 20px; } .ounce-values { grid-template-columns: 1fr; }.calc-fields { grid-template-columns: 1fr 1fr; }.calc-fields .field-label:last-child { grid-column: span 2; }.bank-header, .bank-row { grid-template-columns: 1.5fr 1fr 1fr; gap: 7px; padding-inline: 9px; }.bank-header span:last-child, .bank-row > .movement { display: none; }.bank-row strong, .bank-row > span { font-size: 11px; }.news-grid { grid-template-columns: 1fr; }.news-card { min-height: 155px; } }
+
+/* ==========================================================================
+   عناصر الحالة والتحكم (تحديث تلقائي، تنبيهات بيانات، شارت بلا سجل)
+   ========================================================================== */
+.label-bottom strong.is-up { color: #70c492; }
+.label-bottom strong.is-down { color: #df7777; }
+.sparkline-empty { opacity: .85; }
+.auto-refresh { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 999px; background: transparent; border: 1px solid rgba(217, 164, 65, .26); color: #9d9687; font-size: 10px; cursor: pointer; transition: color .18s ease, border-color .18s ease, background .18s ease; }
+.auto-refresh:hover { color: #e2b75b; border-color: rgba(217, 164, 65, .55); }
+.auto-refresh.is-on { color: #70bf91; border-color: rgba(112, 191, 145, .34); background: rgba(112, 191, 145, .07); }
+.auto-refresh-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.auto-refresh.is-on .auto-refresh-dot { box-shadow: 0 0 0 4px rgba(112, 191, 145, .12); animation: auto-pulse 2.4s ease-in-out infinite; }
+.data-banner { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; padding: 11px 14px; border-radius: 6px; font-size: 11px; line-height: 1.7; }
+.data-banner small { margin-inline-start: auto; opacity: .72; white-space: nowrap; }
+.data-banner-info { color: #d9bd84; background: rgba(217, 164, 65, .08); border: 1px solid rgba(217, 164, 65, .24); }
+.data-banner-error { color: #e5a6a6; background: rgba(220, 127, 127, .08); border: 1px solid rgba(220, 127, 127, .28); }
+@keyframes auto-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+
+@media (max-width: 620px) {
+  .strip-note { flex-wrap: wrap; row-gap: 9px; }
+  .auto-refresh { font-size: 9px; padding: 5px 9px; }
+  .data-banner { flex-wrap: wrap; }
+  .data-banner small { margin-inline-start: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}

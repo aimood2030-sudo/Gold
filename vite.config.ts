@@ -194,6 +194,8 @@ export default defineConfig({
       ".manus-asia.computer",
       ".manuscomputer.ai",
       ".manusvm.computer",
+      // بيئات المعاينة (Arena / E2B) — تفكّ حجب المضيف أثناء التطوير
+      ".e2b.app",
       "localhost",
       "127.0.0.1",
     ],

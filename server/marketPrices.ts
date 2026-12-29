@@ -1,52 +1,70 @@
-export type MarketPriceRow = {
-  label: string;
-  unit: string;
-  sell: number;
-  buy: number;
-  change: number;
-  up: boolean;
+import {
+  DEMO_PRICES,
+  OUNCE_GRAMS,
+  demoMarketPrices,
+  type MarketFreshnessStatus,
+  type MarketPriceRow,
+  type MarketPricesPayload,
+} from "@shared/marketPrices";
+
+/**
+ * مزوّد الأسعار (الذهب اليوم) + طبقة كاش صغيرة تحمي الكوتة وتضمن إن الصفحة
+ * ما تفضلش فاضية لو المزوّد وقع.
+ *
+ * السياسة:
+ * - قراءة حديثة أقل من TTL → تخدم من الكاش بدون أي نداء خارجي.
+ * - قراءة قديمة → تخدمها فورًا (stale) وتحدّث في الخلفية (single-flight).
+ * - فشل المزوّد → نرجع آخر قراءة ناجحة، ولو مفيش، بيانات تجريبية واضحة.
+ */
+
+const DEFAULT_BASE_URL = "https://api.dahabelyoum.top";
+const REQUEST_TIMEOUT_MS = 8_000;
+const RETRY_DELAY_MS = 250;
+const DEFAULT_TTL_SECONDS = 45;
+const HISTORY_LIMIT = 30;
+/** لا نسجّل نقطة جديدة إلا لو السعر اتغير أو عدّت المدة دي. */
+const HISTORY_MIN_GAP_MS = 5 * 60 * 1000;
+
+type CacheState = {
+  payload: MarketPricesPayload;
+  fetchedAt: number;
+  lastSuccessAt: number;
 };
 
-export type MarketPricesPayload = {
-  updatedAt: string;
-  source: "demo" | "global-screen";
-  sourceLabel: string;
-  gold: MarketPriceRow[];
-  silver: MarketPriceRow[];
-  currencies: MarketPriceRow[];
-  premium: {
-    local: number;
-    global: number;
-    gapPercent: number;
-    ounceUsd: number;
-    ounceEgp: number;
-  };
-};
+type Bucket = "gold" | "silver" | "currencies";
 
-const demoPrices: Omit<MarketPricesPayload, "updatedAt"> = {
-  source: "demo",
-  sourceLabel: "بيانات تجريبية — جاهزة للربط بالشاشة العالمية",
-  gold: [
-    { label: "عيار 24", unit: "للجرام", sell: 6411.43, buy: 6377.14, change: 0.84, up: true },
-    { label: "عيار 21", unit: "للجرام", sell: 5610, buy: 5580, change: 0.62, up: true },
-    { label: "عيار 18", unit: "للجرام", sell: 4808.57, buy: 4782.86, change: 0.41, up: true },
-    { label: "الجنيه الذهب", unit: "8 جرام عيار 21", sell: 44880, buy: 44640, change: 0.62, up: true },
-  ],
-  silver: [
-    { label: "فضة 999", unit: "للجرام", sell: 83.6, buy: 82.4, change: 0.28, up: true },
-    { label: "فضة 925", unit: "للجرام", sell: 77.3, buy: 76.2, change: 0.18, up: true },
-    { label: "فضة 800", unit: "للجرام", sell: 66.8, buy: 65.7, change: -0.09, up: false },
-  ],
-  currencies: [
-    { label: "دولار البنوك", unit: "جنيه مصري", sell: 51.12, buy: 51.02, change: 0.04, up: true },
-    { label: "دولار الصاغة", unit: "جنيه مصري", sell: 52.46, buy: 52.18, change: 0.31, up: true },
-  ],
-  premium: { local: 5610, global: 5485, gapPercent: 2.28, ounceUsd: 3160, ounceEgp: 170700 },
-};
+type ProviderSnapshot = Omit<MarketPricesPayload, "freshness">;
 
-export function demoMarketPrices(): MarketPricesPayload {
-  return { ...demoPrices, updatedAt: new Date().toISOString() };
+let cache: CacheState | null = null;
+let inflight: Promise<CacheState | null> | null = null;
+let lastError: string | null = null;
+let providerRequests = 0;
+let providerFailures = 0;
+let lastProviderStatus: number | null = null;
+
+const history = new Map<string, number[]>();
+const historyStamps = new Map<string, number>();
+
+function hasApiKey(): boolean {
+  return Boolean(process.env.DAHAB_ELYOUM_API_KEY);
 }
+
+function baseUrl(): string {
+  return (process.env.DAHAB_ELYOUM_API_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
+}
+
+export function cacheTtlSeconds(): number {
+  const raw = Number(process.env.MARKET_CACHE_TTL_SECONDS);
+  if (!Number.isFinite(raw) || raw < 5) return DEFAULT_TTL_SECONDS;
+  return Math.min(Math.round(raw), 600);
+}
+
+/** الفاصل اللي بننصح بيه المتصفح: مش أقل من 30 ثانية حتى لا يضرب الكاش بلا فايدة. */
+export function autoRefreshSeconds(): number {
+  return Math.max(30, cacheTtlSeconds());
+}
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 function numberValue(value: unknown): number | null {
   const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
@@ -63,74 +81,259 @@ function readRow(prices: Record<string, unknown>, key: string, label: string, un
   return { label, unit, buy, sell, change: Math.abs(change), up: change >= 0 };
 }
 
-export async function fetchMarketPrices(): Promise<MarketPricesPayload> {
-  const apiKey = process.env.DAHAB_ELYOUM_API_KEY;
-  const baseUrl = process.env.DAHAB_ELYOUM_API_URL || "https://api.dahabelyoum.top";
-  if (!apiKey) return demoMarketPrices();
-
+async function requestJson(path: string, apiKey: string): Promise<Record<string, unknown>> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const request = async (path: string) => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12000);
-      try {
-        const response = await fetch(`${baseUrl}${path}`, {
-          signal: controller.signal,
-          headers: { Accept: "application/json", "X-API-Key": apiKey },
-        });
-        if (!response.ok) throw new Error(`Dahab Elyoum returned ${response.status}`);
-        return await response.json() as Record<string, unknown>;
-      } finally {
-        clearTimeout(timeout);
-      }
-    };
-
-    const [goldResponse, silverResponse, currenciesResponse, worldResponse] = await Promise.all([
-      request("/v1/gold"),
-      request("/v1/silver"),
-      request("/v1/currencies"),
-      request("/v1/gold/world"),
-    ]);
-    const goldPrices = (goldResponse.data as Record<string, unknown>)?.prices as Record<string, unknown> | undefined;
-    const silverPrices = (silverResponse.data as Record<string, unknown>)?.prices as Record<string, unknown> | undefined;
-    const currencyPrices = (currenciesResponse.data as Record<string, unknown>)?.currencies as Record<string, unknown> | undefined;
-    if (!goldPrices || !silverPrices || !currencyPrices) throw new Error("Dahab Elyoum response is missing prices");
-
-    const gold = [
-      readRow(goldPrices, "k24", "عيار 24", "للجرام"),
-      readRow(goldPrices, "k21", "عيار 21", "للجرام"),
-      readRow(goldPrices, "k18", "عيار 18", "للجرام"),
-      readRow(goldPrices, "coin", "الجنيه الذهب", "8 جرام عيار 21"),
-    ].filter((row): row is MarketPriceRow => row !== null);
-    const silver = [
-      readRow(silverPrices, "s999", "فضة 999", "للجرام"),
-      readRow(silverPrices, "s925", "فضة 925", "للجرام"),
-      readRow(silverPrices, "s800", "فضة 800", "للجرام"),
-    ].filter((row): row is MarketPriceRow => row !== null);
-    const currencies = [
-      readRow(currencyPrices, "USD", "دولار البنوك", "جنيه مصري"),
-      readRow(currencyPrices, "EUR", "اليورو", "جنيه مصري"),
-      readRow(currencyPrices, "SAR", "الريال السعودي", "جنيه مصري"),
-      readRow(currencyPrices, "AED", "الدرهم الإماراتي", "جنيه مصري"),
-    ].filter((row): row is MarketPriceRow => row !== null);
-    const worldData = worldResponse.data as Record<string, unknown>;
-    const ounceUsd = numberValue(worldData?.ask) ?? numberValue(worldData?.bid) ?? numberValue(worldData?.price) ?? numberValue(worldData?.ounce_usd) ?? numberValue(worldData?.usd) ?? demoPrices.premium.ounceUsd;
-    const localGold = gold.find(row => row.label === "عيار 21")?.sell ?? demoPrices.premium.local;
-    if (gold.length < 4 || silver.length < 3 || currencies.length < 1) throw new Error("Dahab Elyoum response shape changed");
-    const updatedAt = ((goldResponse.meta as Record<string, unknown>)?.updated_at as string | undefined) ?? new Date().toISOString();
-    const usd = currencies.find(row => row.label === "دولار البنوك") ?? currencies[0];
-    const ounceEgp = ounceUsd * (usd?.sell ?? 1);
-    const globalGramEgp = ounceEgp / 31.1035;
-    return {
-      updatedAt,
-      source: "global-screen",
-      sourceLabel: "الذهب اليوم API — اتصال مباشر",
-      gold,
-      silver,
-      currencies: [...currencies, { label: "دولار الصاغة", unit: "جنيه مصري", sell: usd.sell, buy: usd.buy, change: usd.change, up: usd.up }],
-      premium: { local: localGold, global: globalGramEgp, gapPercent: Number((((localGold - globalGramEgp) / globalGramEgp) * 100).toFixed(2)), ounceUsd, ounceEgp },
-    };
-  } catch (error) {
-    console.warn("[MarketPrices] Falling back to demo data:", error instanceof Error ? error.message : error);
-    return demoMarketPrices();
+    const response = await fetch(`${baseUrl()}${path}`, {
+      signal: controller.signal,
+      headers: { Accept: "application/json", "X-API-Key": apiKey },
+    });
+    lastProviderStatus = response.status;
+    if (!response.ok) throw new Error(`Dahab Elyoum returned ${response.status} on ${path}`);
+    return (await response.json()) as Record<string, unknown>;
+  } finally {
+    clearTimeout(timeout);
   }
+}
+
+/** محاولة + إعادة محاولة واحدة للأخطاء المؤقتة (5xx، network، timeout). */
+async function requestJsonWithRetry(path: string, apiKey: string): Promise<Record<string, unknown>> {
+  try {
+    return await requestJson(path, apiKey);
+  } catch (error) {
+    const retryable = !lastProviderStatus || lastProviderStatus >= 500 || lastProviderStatus === 429;
+    if (!retryable) throw error;
+    await sleep(RETRY_DELAY_MS);
+    return requestJson(path, apiKey);
+  }
+}
+
+function recordHistory(bucket: Bucket, rows: MarketPriceRow[], at: number): void {
+  for (const row of rows) {
+    const key = `${bucket}|${row.label}`;
+    const points = history.get(key) ?? [];
+    const lastPoint = points[points.length - 1];
+    const lastStamp = historyStamps.get(key) ?? 0;
+    if (lastPoint === row.sell && at - lastStamp < HISTORY_MIN_GAP_MS) continue;
+    points.push(row.sell);
+    history.set(key, points.slice(-HISTORY_LIMIT));
+    historyStamps.set(key, at);
+  }
+}
+
+function withSpark(bucket: Bucket, rows: MarketPriceRow[]): MarketPriceRow[] {
+  return rows.map(row => {
+    const points = history.get(`${bucket}|${row.label}`);
+    return points && points.length > 1 ? { ...row, spark: [...points] } : { ...row };
+  });
+}
+
+async function fetchFromProvider(): Promise<ProviderSnapshot> {
+  const apiKey = process.env.DAHAB_ELYOUM_API_KEY;
+  if (!apiKey) throw new Error("DAHAB_ELYOUM_API_KEY is not configured");
+  providerRequests += 1;
+
+  const [goldResponse, silverResponse, currenciesResponse, worldResponse] = await Promise.all([
+    requestJsonWithRetry("/v1/gold", apiKey),
+    requestJsonWithRetry("/v1/silver", apiKey),
+    requestJsonWithRetry("/v1/currencies", apiKey),
+    requestJsonWithRetry("/v1/gold/world", apiKey),
+  ]);
+
+  const goldPrices = (goldResponse.data as Record<string, unknown>)?.prices as Record<string, unknown> | undefined;
+  const silverPrices = (silverResponse.data as Record<string, unknown>)?.prices as Record<string, unknown> | undefined;
+  const currencyPrices = (currenciesResponse.data as Record<string, unknown>)?.currencies as Record<string, unknown> | undefined;
+  if (!goldPrices || !silverPrices || !currencyPrices) throw new Error("Dahab Elyoum response is missing prices");
+
+  const gold = [
+    readRow(goldPrices, "k24", "عيار 24", "للجرام"),
+    readRow(goldPrices, "k21", "عيار 21", "للجرام"),
+    readRow(goldPrices, "k18", "عيار 18", "للجرام"),
+    readRow(goldPrices, "coin", "الجنيه الذهب", "8 جرام عيار 21"),
+  ].filter((row): row is MarketPriceRow => row !== null);
+
+  const silver = [
+    readRow(silverPrices, "s999", "فضة 999", "للجرام"),
+    readRow(silverPrices, "s925", "فضة 925", "للجرام"),
+    readRow(silverPrices, "s800", "فضة 800", "للجرام"),
+  ].filter((row): row is MarketPriceRow => row !== null);
+
+  const currencies = [
+    readRow(currencyPrices, "USD", "دولار البنوك", "جنيه مصري"),
+    readRow(currencyPrices, "EUR", "اليورو", "جنيه مصري"),
+    readRow(currencyPrices, "SAR", "الريال السعودي", "جنيه مصري"),
+    readRow(currencyPrices, "AED", "الدرهم الإماراتي", "جنيه مصري"),
+  ].filter((row): row is MarketPriceRow => row !== null);
+
+  if (gold.length < 4 || silver.length < 3 || currencies.length < 1) {
+    throw new Error("Dahab Elyoum response shape changed");
+  }
+
+  const worldData = (worldResponse.data ?? {}) as Record<string, unknown>;
+  const ounceUsd =
+    numberValue(worldData.ask) ??
+    numberValue(worldData.bid) ??
+    numberValue(worldData.price) ??
+    numberValue(worldData.ounce_usd) ??
+    numberValue(worldData.usd) ??
+    DEMO_PRICES.premium.ounceUsd;
+
+  const usd = currencies.find(row => row.label === "دولار البنوك") ?? currencies[0];
+  const localGold = gold.find(row => row.label === "عيار 21")?.sell ?? DEMO_PRICES.premium.local;
+  const ounceEgp = ounceUsd * (usd?.sell ?? 1);
+  const globalGramEgp = ounceEgp / OUNCE_GRAMS;
+  const gapPercent = globalGramEgp > 0 ? Number((((localGold - globalGramEgp) / globalGramEgp) * 100).toFixed(2)) : 0;
+
+  const meta = (goldResponse.meta ?? {}) as Record<string, unknown>;
+  const providerUpdatedAt = typeof meta.updated_at === "string" ? new Date(meta.updated_at) : null;
+  const updatedAt = providerUpdatedAt && !Number.isNaN(providerUpdatedAt.getTime()) ? providerUpdatedAt.toISOString() : new Date().toISOString();
+
+  return {
+    updatedAt,
+    source: "dahab-elyoum",
+    sourceLabel: "الذهب اليوم API — اتصال مباشر",
+    gold,
+    silver,
+    currencies: [
+      ...currencies,
+      { label: "دولار الصاغة", unit: "جنيه مصري", sell: usd.sell, buy: usd.buy, change: usd.change, up: usd.up },
+    ],
+    premium: { local: localGold, global: globalGramEgp, gapPercent, ounceUsd, ounceEgp },
+  };
+}
+
+async function revalidate(): Promise<CacheState | null> {
+  if (inflight) return inflight;
+  inflight = (async (): Promise<CacheState | null> => {
+    try {
+      const snapshot = await fetchFromProvider();
+      const now = Date.now();
+      recordHistory("gold", snapshot.gold, now);
+      recordHistory("silver", snapshot.silver, now);
+      recordHistory("currencies", snapshot.currencies, now);
+      cache = {
+        payload: { ...snapshot, freshness: freshnessFor(now, now, "live") },
+        fetchedAt: now,
+        lastSuccessAt: now,
+      };
+      lastError = null;
+      return cache;
+    } catch (error) {
+      providerFailures += 1;
+      lastError = error instanceof Error ? error.message : String(error);
+      console.warn("[MarketPrices] provider refresh failed:", lastError);
+      return null;
+    } finally {
+      inflight = null;
+    }
+  })();
+  return inflight;
+}
+
+function freshnessFor(fetchedAt: number, lastSuccessAt: number, status: MarketFreshnessStatus) {
+  return {
+    status,
+    cacheAgeSeconds: Math.max(0, Math.round((Date.now() - fetchedAt) / 1000)),
+    lastSuccessAt: new Date(lastSuccessAt).toISOString(),
+    provider: "dahab-elyoum" as const,
+    autoRefreshSeconds: autoRefreshSeconds(),
+  };
+}
+
+function decorate(state: CacheState, status: MarketFreshnessStatus): MarketPricesPayload {
+  const { payload } = state;
+  return {
+    ...payload,
+    gold: withSpark("gold", payload.gold),
+    silver: withSpark("silver", payload.silver),
+    currencies: withSpark("currencies", payload.currencies),
+    freshness: freshnessFor(state.fetchedAt, state.lastSuccessAt, status),
+  };
+}
+
+function demoFallback(reason: "unconfigured" | "unavailable"): MarketPricesPayload {
+  return demoMarketPrices({
+    status: "demo",
+    provider: reason === "unconfigured" ? "none" : "dahab-elyoum",
+    lastSuccessAt: cache ? new Date(cache.lastSuccessAt).toISOString() : null,
+    autoRefreshSeconds: autoRefreshSeconds(),
+  });
+}
+
+export type GetMarketPricesOptions = {
+  /** تجاهل الكاش الحديث واطلب قراءة جديدة الآن (زر التحديث اليدوي). */
+  force?: boolean;
+};
+
+export async function getMarketPrices(options: GetMarketPricesOptions = {}): Promise<MarketPricesPayload> {
+  if (!hasApiKey()) {
+    const payload = demoFallback("unconfigured");
+    return { ...payload, sourceLabel: "بيانات تجريبية — أضف مفتاح الذهب اليوم لتشغيل الأسعار الحقيقية" };
+  }
+
+  const ttl = cacheTtlSeconds() * 1000;
+  const age = cache ? Date.now() - cache.fetchedAt : Infinity;
+
+  if (cache && !options.force && age < ttl) return decorate(cache, "live");
+
+  if (cache) {
+    // عندنا بيانات صالحة للعرض: نخدمها فورًا ونحدّث في الخلفية بدون تعطيل المستخدم.
+    const pending = revalidate();
+    if (options.force) {
+      const refreshed = await pending;
+      if (refreshed) return decorate(refreshed, "live");
+    } else {
+      void pending;
+    }
+    return decorate(cache, "stale");
+  }
+
+  const first = await revalidate();
+  if (first) return decorate(first, "live");
+
+  const payload = demoFallback("unavailable");
+  return { ...payload, sourceLabel: "تعذر الاتصال بمزوّد الأسعار — تُعرض بيانات تجريبية" };
+}
+
+export type MarketPricesDebug = {
+  providerConfigured: boolean;
+  providerBaseUrl: string;
+  cacheTtlSeconds: number;
+  hasCachedReading: boolean;
+  cacheAgeSeconds: number | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  lastProviderStatus: number | null;
+  providerRequests: number;
+  providerFailures: number;
+  historyPoints: number;
+};
+
+export function getMarketPricesDebug(): MarketPricesDebug {
+  return {
+    providerConfigured: hasApiKey(),
+    providerBaseUrl: baseUrl(),
+    cacheTtlSeconds: cacheTtlSeconds(),
+    hasCachedReading: Boolean(cache),
+    cacheAgeSeconds: cache ? Math.max(0, Math.round((Date.now() - cache.fetchedAt) / 1000)) : null,
+    lastSuccessAt: cache ? new Date(cache.lastSuccessAt).toISOString() : null,
+    lastError,
+    lastProviderStatus,
+    providerRequests,
+    providerFailures,
+    historyPoints: [...history.values()].reduce((total, points) => total + points.length, 0),
+  };
+}
+
+/** يُستخدم في الاختبارات فقط لتصفير حالة المزوّد والكاش. */
+export function resetMarketPricesForTests(): void {
+  cache = null;
+  inflight = null;
+  lastError = null;
+  providerRequests = 0;
+  providerFailures = 0;
+  lastProviderStatus = null;
+  history.clear();
+  historyStamps.clear();
 }

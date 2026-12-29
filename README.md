@@ -1,14 +1,120 @@
 # عبدالله عباس | أسعار الذهب
 
-React / Express / tRPC / Drizzle starter, adapted from the Sandbox web-db-user template.
+لوحة أسعار عربية (RTL) بهوية ذهبية داكنة تعرض الذهب والفضة والعملات وأسعار الأوقية والفجوة السعرية، مبنية على
+React + Vite + Tailwind في الواجهة، وExpress + tRPC + Drizzle في الخلف.
 
-- `pnpm dev`: development server; honors `PORT` (default 3000).
-- `pnpm build` / `pnpm start`: build and serve `dist/index.js` and `dist/public/`.
-- `pnpm db:migrate`: apply checked-in migrations. `pnpm db:push`: generate and apply new schema changes.
-- `pnpm check` / `pnpm test`: types and application tests.
+## المميزات الحالية
 
-Start with the Webdev skill's default-template guide. Platform login, storage, payments and service contracts live in its shared references; read the relevant capability before extending its helper.
+- أسعار الذهب (24 / 21 / 18 والجنيه الذهب) والفضة (999 / 925 / 800) والدولار.
+- مقارنة السعر المحلي بالعالمي مع حساب الفجوة السعرية، وحاسبة سبائك/جنيه.
+- **تحديث تلقائي** للأسعار كل المدة التي يوصي بها الخادم (افتراضيًا دقيقة تقريبًا)، يتوقف عند إخفاء التاب.
+- **كاش على الخادم** (`stale-while-revalidate`) يمنع استهلاك كوتة المزوّد، ويعرض آخر قراءة ناجحة عند تعطّل المصدر.
+- بيانات تجريبية واضحة بصريًا عند غياب المفتاح أو فشل المصدر — الصفحة لا تُكسر أبدًا.
+- شارت صغير (sparkline) من نقاط سعرية **حقيقية** تُجمّع على الخادم، ولا يُرسم قبل تجمّع سجل كافٍ.
 
-`server/_core/publicConfig.ts` exposes only named public runtime values. Private keys stay server-side. The platform serves managed `/manus-storage/` assets; the application does not register a second proxy.
+## البدء السريع
 
-Platform configuration is readable and editable through `webdev.config`. Default settings are initial values, not enforced constraints. The agent may modify the files, commands and configuration or follow the flexible guide for another stack.
+```bash
+pnpm install
+cp .env.example .env      # ضع DAHAB_ELYOUM_API_KEY لتشغيل الأسعار الحقيقية
+pnpm dev                  # http://localhost:3000
+```
+
+بدون مفتاح المزوّد يعمل المشروع كاملًا بالبيانات التجريبية.
+
+## المتغيرات البيئية
+
+| المتغير | الوصف | افتراضي |
+| --- | --- | --- |
+| `DAHAB_ELYOUM_API_KEY` | مفتاح مزوّد الأسعار (الذهب اليوم). بدونه تُعرض بيانات تجريبية | — |
+| `DAHAB_ELYOUM_API_URL` | عنوان المزوّد | `https://api.dahabelyoum.top` |
+| `MARKET_CACHE_TTL_SECONDS` | مدة كاش الأسعار بالثواني (5–600) | `45` |
+| `PORT` | بورت الخادم | `3000` |
+| `DATABASE_URL` وغيرها | مطلوبة فقط لتسجيل الدخول/قاعدة البيانات (مرحلة قادمة) | — |
+
+## الأوامر
+
+```bash
+pnpm dev        # تطوير (Express + Vite middleware)
+pnpm build      # بناء الواجهة + حزمة الخادم
+pnpm start      # تشغيل الإنتاج من dist
+pnpm check      # TypeScript
+pnpm test       # Vitest
+pnpm format     # Prettier
+```
+
+## واجهة الـ API
+
+`GET /api/market-prices` → نموذج مشترك (`shared/marketPrices.ts`):
+
+```jsonc
+{
+  "updatedAt": "2026-12-29T09:00:00.000Z",
+  "source": "dahab-elyoum",          // أو "demo"
+  "sourceLabel": "الذهب اليوم API — اتصال مباشر",
+  "gold":     [{ "label": "عيار 21", "unit": "للجرام", "sell": 5610, "buy": 5580, "change": 0.62, "up": true, "spark": [5590, 5610] }],
+  "silver":   [],
+  "currencies": [],
+  "premium":  { "local": 5610, "global": 5485, "gapPercent": 2.28, "ounceUsd": 3160, "ounceEgp": 170700 },
+  "freshness": {
+    "status": "live",                // live | stale | demo
+    "cacheAgeSeconds": 3,
+    "lastSuccessAt": "2026-12-29T09:00:00.000Z",
+    "provider": "dahab-elyoum",
+    "autoRefreshSeconds": 45
+  }
+}
+```
+
+- `?refresh=1` — تجاهل الكاش الحديث (زر التحديث اليدوي).
+- `?debug=1` — يضيف كائن `debug`: هل المفتاح مضبوط، عمر الكاش، آخر خطأ، عدد نداءات المزوّد.
+- `GET /api/health` — يعيد أيضًا حالة مزوّد الأسعار.
+
+كيف يعمل الكاش: طلب داخل مدة الـ TTL يُخدم من الذاكرة، وبعد انتهائها تُخدم القراءة القديمة فورًا
+ويُحدَّث المزوّد في الخلفية (طلب واحد فقط في الوقت نفسه). لو فشل المزوّد، تبقى آخر قراءة ناجحة معروضة
+بوسم `stale`، ولو لم يوجد أي قراءة ناجحة تُعرض بيانات تجريبية مع رسالة صريحة.
+
+## البنية
+
+```
+client/            واجهة React (Vite + Tailwind)
+  src/pages/       الصفحات (Home هو لوحة السوق)
+  src/components/market/  عناصر الأسعار المشتركة (شارت، حركة السعر، حالة المصدر)
+  src/hooks/       useMarketPrices (تحديث تلقائي + حالات التحميل)
+server/            Express + tRPC
+  marketPrices.ts  مزوّد الأسعار + الكاش + السجل السعري
+shared/            العقد المشترك بين الواجهة والخادم (أنواع + بيانات تجريبية)
+drizzle/           مخطط قاعدة البيانات والترحيلات
+```
+
+> ملاحظة: مجلد `client/src/components/ui` يحتوي فقط مكوّنات shadcn المستخدمة فعليًا.
+> لإضافة مكوّن جديد: `pnpm dlx shadcn@latest add dialog`.
+
+## الاختبارات
+
+```bash
+pnpm test
+```
+
+`server/marketPrices.test.ts` يغطي: غياب المفتاح، تحويل استجابة المزوّد، الكاش، التحديث اليدوي،
+السقوط إلى آخر قراءة ناجحة/البيانات التجريبية، وبناء سلسلة الشارت. باقي ملفات الاختبار تغطي
+منصة المصادقة والتخزين.
+
+## النشر
+
+```bash
+docker build -t abdullahgold .
+docker run -p 3000:3000 --env-file .env abdullahgold
+```
+
+`Dockerfile` يبني الواجهة والخادم معًا ويشغّل `dist/index.js` على المنفذ 3000. أي منصة تدعم Docker
+(Fly.io / Railway / VPS + Nginx) تكفي. لا تضع `DAHAB_ELYOUM_API_KEY` في أي متغير يبدأ بـ `VITE_` حتى لا يصل للمتصفح.
+
+## CI
+
+`.github/workflows/ci.yml` يشغّل على كل push/PR: `pnpm check` ثم `pnpm test` ثم `pnpm build`.
+
+## الخطوات القادمة
+
+راجع `ROADMAP.md` — الأولويات التالية: تاريخ الأسعار في قاعدة البيانات وشارتات حقيقية، تنبيهات الأسعار،
+PWA، لوحة أدمن، ثم SEO/prerender.

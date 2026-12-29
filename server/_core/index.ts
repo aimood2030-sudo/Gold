@@ -7,7 +7,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { fetchMarketPrices } from "../marketPrices";
+import { getMarketPrices, getMarketPricesDebug } from "../marketPrices";
 
 async function startServer() {
   const app = express();
@@ -15,10 +15,34 @@ async function startServer() {
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
-  app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
-  app.get("/api/market-prices", async (_req, res) => {
+  app.get("/api/health", (_req, res) => {
+    const prices = getMarketPricesDebug();
+    res.json({
+      status: "ok",
+      uptimeSeconds: Math.round(process.uptime()),
+      prices: {
+        providerConfigured: prices.providerConfigured,
+        hasCachedReading: prices.hasCachedReading,
+        cacheAgeSeconds: prices.cacheAgeSeconds,
+        lastError: prices.lastError,
+      },
+    });
+  });
+  // ?refresh=1 يتجاهل الكاش الحديث (زر التحديث اليدوي)
+  // ?debug=1 يضيف تشخيص المزوّد: هل المفتاح مضبوط، عمر الكاش، آخر خطأ
+  app.get("/api/market-prices", async (req, res) => {
     res.set("Cache-Control", "no-store");
-    res.json(await fetchMarketPrices());
+    try {
+      const payload = await getMarketPrices({ force: req.query.refresh === "1" });
+      if (req.query.debug === "1") {
+        res.json({ ...payload, debug: getMarketPricesDebug() });
+        return;
+      }
+      res.json(payload);
+    } catch (error) {
+      console.error("[MarketPrices] request failed:", error);
+      res.status(503).json({ error: "market-prices-unavailable" });
+    }
   });
   app.get("/api/platform/config.js", (_req, res) => {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());

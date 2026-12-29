@@ -1,0 +1,167 @@
+import { demoMarketPrices } from "@shared/marketPrices";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  getMarketPrices,
+  getMarketPricesDebug,
+  resetMarketPricesForTests,
+} from "./marketPrices";
+
+type Fixture = Record<string, unknown>;
+
+function buildFixture(goldSell = 6400): Fixture {
+  return {
+    "/v1/gold": {
+      data: {
+        prices: {
+          k24: { sell: goldSell, buy: goldSell - 30, change_percent: 0.5 },
+          k21: { sell: goldSell - 800, buy: goldSell - 830, change_percent: 0.42 },
+          k18: { sell: goldSell - 1600, buy: goldSell - 1640, change_percent: 0.31 },
+          coin: { sell: goldSell * 7, buy: goldSell * 6.9, change_percent: -0.12 },
+        },
+      },
+      meta: { updated_at: "2026-12-29T09:00:00.000Z" },
+    },
+    "/v1/silver": {
+      data: { prices: { s999: { sell: 84, buy: 82, change_percent: 0.2 }, s925: { sell: 78, buy: 76 }, s800: { sell: 67, buy: 65 } } },
+    },
+    "/v1/currencies": {
+      data: {
+        currencies: {
+          USD: { sell: 51.2, buy: 51.1, change_percent: 0.05 },
+          EUR: { sell: 55.4, buy: 55.1, change_percent: 0.1 },
+          SAR: { sell: 13.6, buy: 13.5, change_percent: 0.02 },
+          AED: { sell: 13.9, buy: 13.8, change_percent: 0.03 },
+        },
+      },
+    },
+    "/v1/gold/world": { data: { ask: 3160 } },
+  };
+}
+
+function mockProvider(fixture: Fixture) {
+  const fetchMock = vi.fn(async (input: string | URL) => {
+    const path = new URL(String(input)).pathname;
+    const body = fixture[path];
+    if (!body) return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+    return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function failingProvider() {
+  const fetchMock = vi.fn(async () => {
+    throw new Error("network down");
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("market prices provider", () => {
+  beforeEach(() => {
+    resetMarketPricesForTests();
+    vi.unstubAllEnvs();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    resetMarketPricesForTests();
+  });
+
+  it("returns clearly labelled demo data when no API key is configured", async () => {
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "");
+    const fetchMock = mockProvider(buildFixture());
+
+    const payload = await getMarketPrices();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(payload.source).toBe("demo");
+    expect(payload.freshness.status).toBe("demo");
+    expect(payload.freshness.provider).toBe("none");
+    expect(payload.sourceLabel).toContain("مفتاح");
+    expect(payload.gold).toHaveLength(demoMarketPrices().gold.length);
+  });
+
+  it("maps the provider payload into the shared contract", async () => {
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    mockProvider(buildFixture(6400));
+
+    const payload = await getMarketPrices();
+
+    expect(payload.source).toBe("dahab-elyoum");
+    expect(payload.freshness.status).toBe("live");
+    expect(payload.gold.map(row => row.label)).toEqual(["عيار 24", "عيار 21", "عيار 18", "الجنيه الذهب"]);
+    expect(payload.gold[0]).toMatchObject({ sell: 6400, buy: 6370, up: true });
+    // التغير السالب في المصدر يُحوّل إلى قيمة مطلقة + اتجاه هابط
+    expect(payload.gold[3]).toMatchObject({ change: 0.12, up: false });
+    expect(payload.silver).toHaveLength(3);
+    expect(payload.currencies.map(row => row.label)).toContain("دولار الصاغة");
+    expect(payload.premium.ounceUsd).toBe(3160);
+    expect(payload.premium.ounceEgp).toBeCloseTo(3160 * 51.2, 5);
+    expect(payload.premium.gapPercent).toBeGreaterThan(0);
+    expect(payload.updatedAt).toBe("2026-12-29T09:00:00.000Z");
+  });
+
+  it("serves repeated requests from cache instead of hammering the provider", async () => {
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    const fetchMock = mockProvider(buildFixture());
+
+    await getMarketPrices();
+    await getMarketPrices();
+    await getMarketPrices();
+
+    // طلب واحد = 4 نداءات للمزوّد فقط، والباقي من الكاش
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(getMarketPricesDebug().providerRequests).toBe(1);
+  });
+
+  it("bypasses the cache when a manual refresh is requested", async () => {
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    mockProvider(buildFixture());
+
+    await getMarketPrices();
+    await getMarketPrices({ force: true });
+
+    expect(getMarketPricesDebug().providerRequests).toBe(2);
+  });
+
+  it("keeps the last good reading (stale) when the provider goes down", async () => {
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    mockProvider(buildFixture(6400));
+    const good = await getMarketPrices();
+
+    failingProvider();
+    const stale = await getMarketPrices({ force: true });
+
+    expect(stale.source).toBe("dahab-elyoum");
+    expect(stale.freshness.status).toBe("stale");
+    expect(stale.gold[0].sell).toBe(good.gold[0].sell);
+    expect(getMarketPricesDebug().lastError).toContain("network down");
+  });
+
+  it("falls back to demo data with an explicit message when it has nothing cached", async () => {
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    failingProvider();
+
+    const payload = await getMarketPrices();
+
+    expect(payload.source).toBe("demo");
+    expect(payload.freshness.status).toBe("demo");
+    expect(payload.sourceLabel).toContain("تعذر");
+  });
+
+  it("builds a real spark series from successive successful readings", async () => {
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    mockProvider(buildFixture(6400));
+    const first = await getMarketPrices();
+    expect(first.gold[0].spark).toBeUndefined();
+
+    mockProvider(buildFixture(6450));
+    const second = await getMarketPrices({ force: true });
+
+    expect(second.gold[0].spark).toEqual([6400, 6450]);
+    // الفضة ما اتغيرتش، فنقطة واحدة لا تكفي لرسم شارت
+    expect(second.silver[0].spark).toBeUndefined();
+  });
+});

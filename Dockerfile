@@ -5,7 +5,7 @@ ENV PNPM_HOME=/pnpm
 RUN corepack enable && corepack prepare pnpm@10.18.0 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
-RUN pnpm install --frozen-lockfile --ignore-scripts
+RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm assets && pnpm build
 

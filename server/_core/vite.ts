@@ -19,7 +19,12 @@ export async function setupVite(app: Express, server: Server) {
 
   app.use("*", async (req, res, next) => {
     try {
-      const templatePath = path.resolve(import.meta.dirname, "../..", "client", "index.html");
+      // يصلح للتشغيل المباشر (server/_core) وللبناء المجمّع (dist)
+      const candidates = [
+        path.resolve(process.cwd(), "client", "index.html"),
+        path.resolve(import.meta.dirname, "..", "..", "client", "index.html"),
+      ];
+      const templatePath = candidates.find(candidate => fs.existsSync(candidate)) ?? candidates[0];
       const template = withOrigin(await fs.promises.readFile(templatePath, "utf-8"), publicOrigin(req));
       const page = await vite.transformIndexHtml(req.originalUrl, template);
       res.status(200).set({ "Content-Type": "text/html", "Cache-Control": "no-cache" }).end(page);

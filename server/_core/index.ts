@@ -6,7 +6,6 @@ import { alertsStatus, evaluateAlerts, registerAlertRoutes } from "../alerts";
 import { getMarketPrices, getMarketPricesDebug, msSinceLastPriceRequest, notePriceRequest, onFreshReading } from "../marketPrices";
 import { getHistory, getHistoryStatus, historyDir, recordSample } from "../priceHistory";
 import { applySecurity, robotsTxt, runStartupChecks, serveStatic, sitemapXml, type Diagnostics } from "./http";
-import { setupVite } from "./vite";
 
 const isDevelopment = process.env.NODE_ENV === "development";
 
@@ -112,6 +111,9 @@ async function startServer() {
   });
 
   if (isDevelopment) {
+    // تحميل كسول: Vite وأدوات البناء موجودة في devDependencies فقط،
+    // فلا يجب أن تظهر في استيرادات صورة الإنتاج.
+    const { setupVite } = await import("./vite");
     await setupVite(app, server);
   } else {
     serveStatic(app);

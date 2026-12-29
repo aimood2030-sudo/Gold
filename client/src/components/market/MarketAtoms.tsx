@@ -57,6 +57,9 @@ export function Sparkline({ points, up = true }: { points?: number[]; up?: boole
 }
 
 export function Movement({ row, compact = false }: { row: MarketPriceRow; compact?: boolean }) {
+  if (!row.change) {
+    return <span className={`movement movement-flat ${compact ? "movement-compact" : ""}`}>—</span>;
+  }
   return (
     <span className={`movement ${row.up ? "movement-up" : "movement-down"} ${compact ? "movement-compact" : ""}`}>
       {row.up ? <ArrowUpLeft size={14} /> : <ArrowDownLeft size={14} />}

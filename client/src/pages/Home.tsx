@@ -35,6 +35,7 @@ function updatedLabel(value: string) {
 
 function changeLabel(row?: MarketPriceRow) {
   if (!row) return "—";
+  if (!row.change) return "—";
   return `${row.up ? "+" : "−"}${Math.abs(row.change).toFixed(2)}%`;
 }
 

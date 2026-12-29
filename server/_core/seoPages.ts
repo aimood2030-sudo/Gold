@@ -348,7 +348,9 @@ export function renderPricePage(page: PricePage, payload: MarketPricesPayload, o
         <td>${name}<br><small style="color:#7d766b">${escapeHtml(item.unit)}</small></td>
         <td class="num" data-row-key="${bucket}:${escapeHtml(item.label)}:sell">${money(item.sell)}</td>
         <td class="num" data-row-key="${bucket}:${escapeHtml(item.label)}:buy">${money(item.buy)}</td>
-        <td class="num ${item.up ? "up" : "down"}">${item.up ? "▲" : "▼"} ${money(item.change)}%</td>
+        <td class="num ${item.change ? (item.up ? "up" : "down") : ""}">${
+          item.change ? `${item.up ? "▲" : "▼"} ${money(item.change)}%` : "—"
+        }</td>
       </tr>`;
     })
     .join("");
@@ -421,7 +423,11 @@ export function renderPricePage(page: PricePage, payload: MarketPricesPayload, o
       </div>
 
       <div class="meta">
-        <span>التغير: <b class="${up ? "up" : "down"}">${up ? "▲" : "▼"} <span data-price="change">${money(change)}</span>%</b></span>
+        <span>التغير: ${
+          change
+            ? `<b class="${up ? "up" : "down"}">${up ? "▲" : "▼"} <span data-price="change">${money(change)}</span>%</b>`
+            : `<b>—</b> <span data-price="change" hidden>0</span>`
+        }</span>
         <span>آخر تحديث: <b data-updated>${escapeHtml(timeLabel(payload))}</b> بتوقيت القاهرة</span>
         <span>المصدر: <b>${escapeHtml(payload.sourceLabel)}</b></span>
       </div>

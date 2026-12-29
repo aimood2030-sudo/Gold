@@ -243,4 +243,80 @@ describe("market prices provider", () => {
       vi.useRealTimers();
     }
   });
+
+  it("orders sell above buy regardless of the provider's field naming", async () => {
+    allowProviderBurst();
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    // المزوّد يسمّي السعرين من منظور العميل: sell أقل من buy
+    mockProvider({
+      "/v1/gold": {
+        data: {
+          prices: {
+            k24: { sell: 6377, buy: 6400 },
+            k21: { sell: 5580, buy: 5600 },
+            k18: { sell: 4783, buy: 4800 },
+            coin: { sell: 44640, buy: 44800 },
+          },
+        },
+        meta: { updated_at: "2026-12-29T09:00:00.000Z" },
+      },
+      "/v1/silver": { data: { prices: { s999: { sell: 75.5, buy: 76.5 }, s925: { sell: 69.9, buy: 70.85 }, s800: { sell: 60.45, buy: 61.25 } } } },
+      "/v1/currencies": { data: { currencies: { USD: { sell: 53.83, buy: 53.93 } } } },
+      "/v1/gold/world": { data: { ask: 3591.5 } },
+    });
+
+    const payload = await getMarketPrices();
+
+    expect(payload.gold[0]).toMatchObject({ sell: 6400, buy: 6377 });
+    expect(payload.silver[0]).toMatchObject({ sell: 76.5, buy: 75.5 });
+    expect(payload.currencies[0]).toMatchObject({ sell: 53.93, buy: 53.83 });
+  });
+
+  it("compares the local 21K gram with the global 21K gram, not 24K", async () => {
+    allowProviderBurst();
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    mockProvider({
+      ...buildFixture(6400),
+      "/v1/gold/world": { data: { ask: 3591.5 } },
+      "/v1/currencies": { data: { currencies: { USD: { sell: 53.93, buy: 53.83 } } } },
+    });
+
+    const payload = await getMarketPrices();
+    const global24 = (3591.5 * 53.93) / 31.1035;
+    const global21 = global24 * 0.875;
+    const local21 = 5600; // من fixture: k21 sell
+
+    expect(payload.premium.global).toBeCloseTo(global21, 2);
+    expect(payload.premium.local).toBe(local21);
+    expect(payload.premium.gapPercent).toBeCloseTo(((local21 - global21) / global21) * 100, 1);
+  });
+
+  it("derives the change percentage from our previous reading when the provider omits it", async () => {
+    allowProviderBurst();
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    mockProvider(buildFixture(6400));
+    await getMarketPrices();
+
+    mockProvider({
+      "/v1/gold": {
+        data: {
+          prices: {
+            k24: { sell: 6464, buy: 6430 },
+            k21: { sell: 5656, buy: 5620 },
+            k18: { sell: 4840, buy: 4810 },
+            coin: { sell: 45120, buy: 44860 },
+          },
+        },
+        meta: { updated_at: "2026-12-29T09:05:00.000Z" },
+      },
+      "/v1/silver": { data: { prices: { s999: { sell: 84, buy: 82 }, s925: { sell: 78, buy: 76 }, s800: { sell: 67, buy: 65 } } } },
+      "/v1/currencies": { data: { currencies: { USD: { sell: 51.2, buy: 51.1 } } } },
+      "/v1/gold/world": { data: { ask: 3160 } },
+    });
+    const second = await getMarketPrices({ force: true });
+
+    // 6400 → 6464 = +1.00%
+    expect(second.gold[0].change).toBeCloseTo(1, 2);
+    expect(second.gold[0].up).toBe(true);
+  });
 });

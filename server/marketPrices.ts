@@ -33,6 +33,8 @@ const MAX_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
  * حماية مباشرة لكوتة المزوّد من أي بوت أو زر تحديث متكرر.
  */
 const DEFAULT_PROVIDER_MIN_GAP_SECONDS = 15;
+/** نقاء عيار 21 (875/1000) — للمقارنة العادلة مع الأوقية العالمية (عيار 24). */
+const KARAT_21_PURITY = 0.875;
 /** أقصى عدد طلبات مزوّد في الساعة (شبكة أمان إضافية للكوتة). */
 const PROVIDER_HOURLY_LIMIT = 240;
 
@@ -64,6 +66,8 @@ const freshListeners = new Set<FreshListener>();
 let lastRequestAt = 0;
 let lastProviderCallAt = 0;
 let providerCallsThisHour: number[] = [];
+/** آخر قراءة ناجحة لكل مؤشر — تُستخدم لحساب التغير لو المزوّد مابعتش نسبة. */
+let previousSells = new Map<string, number>();
 
 export function onFreshReading(listener: FreshListener): () => void {
   freshListeners.add(listener);
@@ -147,13 +151,27 @@ function numberValue(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/**
+ * المزوّد يسمّي السعرين من منظور العميل (sell = سعر بيع العميل للذهب، buy = سعر شرائه)،
+ * أو قد يعطينا bid/ask. موقعنا يعرض من منظور المحل: «سعر البيع للجمهور» دائمًا أعلى من
+ * «سعر الشراء من الجمهور». لذلك نرتّب القيمتين: الأعلى = sell، الأقل = buy.
+ */
 function readRow(prices: Record<string, unknown>, key: string, label: string, unit: string): MarketPriceRow | null {
   const raw = prices[key] as Record<string, unknown> | undefined;
   if (!raw) return null;
-  const buy = numberValue(raw.buy);
-  const sell = numberValue(raw.sell);
-  if (buy === null || sell === null) return null;
-  const change = numberValue(raw.change_percent) ?? numberValue(raw.change) ?? 0;
+  const first = numberValue(raw.sell) ?? numberValue(raw.ask);
+  const second = numberValue(raw.buy) ?? numberValue(raw.bid);
+  if (first === null || second === null) return null;
+  const sell = Math.max(first, second);
+  const buy = Math.min(first, second);
+  const change =
+    numberValue(raw.change_percent) ??
+    numberValue(raw.changePercent) ??
+    numberValue(raw.percent_change) ??
+    numberValue(raw.daily_change_percent) ??
+    numberValue(raw.change) ??
+    numberValue(raw.pct) ??
+    0;
   return { label, unit, buy, sell, change: Math.abs(change), up: change >= 0 };
 }
 
@@ -258,22 +276,54 @@ async function fetchFromProvider(): Promise<ProviderSnapshot> {
   const usd = currencies.find(row => row.label === "دولار البنوك") ?? currencies[0];
   const localGold = gold.find(row => row.label === "عيار 21")?.sell ?? DEMO_PRICES.premium.local;
   const ounceEgp = ounceUsd * (usd?.sell ?? 1);
-  const globalGramEgp = ounceEgp / OUNCE_GRAMS;
+  // المقارنة لازم تكون بنفس العيار: الأوقية عالميًا عيار 24، والمحلي هنا عيار 21
+  const globalGram24Egp = ounceEgp / OUNCE_GRAMS;
+  const globalGramEgp = globalGram24Egp * KARAT_21_PURITY;
   const gapPercent = globalGramEgp > 0 ? Number((((localGold - globalGramEgp) / globalGramEgp) * 100).toFixed(2)) : 0;
 
   const meta = (goldResponse.meta ?? {}) as Record<string, unknown>;
   const providerUpdatedAt = typeof meta.updated_at === "string" ? new Date(meta.updated_at) : null;
   const updatedAt = providerUpdatedAt && !Number.isNaN(providerUpdatedAt.getTime()) ? providerUpdatedAt.toISOString() : new Date().toISOString();
 
+  // لو المزوّد مابعتش نسبة تغير، نحسبها من قراءتنا الناجحة السابقة (حركة حقيقية مش مُختلقة)
+  const withChange = (rows: MarketPriceRow[], bucket: string): MarketPriceRow[] =>
+    rows.map(row => {
+      const key = `${bucket}|${row.label}`;
+      const previous = previousSells.get(key);
+      const known = row.change !== 0;
+      const computed = previous && previous > 0 ? Number((((row.sell - previous) / previous) * 100).toFixed(2)) : 0;
+      const change = known ? row.change : Math.abs(computed);
+      const up = known ? row.up : computed >= 0;
+      return { ...row, change, up };
+    });
+
+  const goldWithChange = withChange(gold, "gold");
+  const silverWithChange = withChange(silver, "silver");
+  const currenciesWithChange = withChange(currencies, "currencies");
+  for (const [bucket, rows] of [
+    ["gold", goldWithChange],
+    ["silver", silverWithChange],
+    ["currencies", currenciesWithChange],
+  ] as const) {
+    for (const row of rows) previousSells.set(`${bucket}|${row.label}`, row.sell);
+  }
+
   return {
     updatedAt,
     source: "dahab-elyoum",
     sourceLabel: "الذهب اليوم API — اتصال مباشر",
-    gold,
-    silver,
+    gold: goldWithChange,
+    silver: silverWithChange,
     currencies: [
-      ...currencies,
-      { label: "دولار الصاغة", unit: "جنيه مصري", sell: usd.sell, buy: usd.buy, change: usd.change, up: usd.up },
+      ...currenciesWithChange,
+      {
+        label: "دولار الصاغة",
+        unit: "جنيه مصري",
+        sell: usd.sell,
+        buy: usd.buy,
+        change: usd.change,
+        up: usd.up,
+      },
     ],
     premium: { local: localGold, global: globalGramEgp, gapPercent, ounceUsd, ounceEgp },
   };
@@ -459,6 +509,7 @@ export function resetMarketPricesForTests(): void {
   lastRequestAt = 0;
   lastProviderCallAt = 0;
   providerCallsThisHour = [];
+  previousSells = new Map();
   consecutiveFailures = 0;
   providerRequests = 0;
   providerFailures = 0;

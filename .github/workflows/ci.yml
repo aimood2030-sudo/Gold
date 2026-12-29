@@ -14,11 +14,11 @@ jobs:
     name: Types, tests and build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
+      # الإصدار يُقرأ من package.json → packageManager (pnpm@10.18.0)
+      # لتجنّب خطأ تعدد الإصدارات ERR_PNPM_BAD_PM_VERSION
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       - uses: actions/setup-node@v4
         with:

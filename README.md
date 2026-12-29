@@ -12,15 +12,48 @@ React + Vite + Tailwind في الواجهة، وExpress + tRPC + Drizzle في ا
 - بيانات تجريبية واضحة بصريًا عند غياب المفتاح أو فشل المصدر — الصفحة لا تُكسر أبدًا.
 - شارت صغير (sparkline) من نقاط سعرية **حقيقية** تُجمّع على الخادم، ولا يُرسم قبل تجمّع سجل كافٍ.
 
-## البدء السريع
+## التشغيل على جهازك
+
+**المتطلبات:** Node.js 22 أو أحدث + pnpm 10.
 
 ```bash
-pnpm install
-cp .env.example .env      # ضع DAHAB_ELYOUM_API_KEY لتشغيل الأسعار الحقيقية
-pnpm dev                  # http://localhost:3000
+# 1) الأدوات (مرة واحدة)
+node -v                                  # لازم v22 أو أحدث
+corepack enable && corepack prepare pnpm@10.18.0 --activate
+
+# 2) الكود
+git clone https://github.com/aimood2030-sudo/Gold.git
+cd Gold
+git checkout arena/fc6c93c8-gold
+
+# 3) الاعتماديات
+pnpm install --frozen-lockfile
+
+# 4) المفتاح: انسخ القالب واملأ القيمة
+cp .env.example .env        # Windows PowerShell: copy .env.example .env
+
+# 5) تأكيد إن المفتاح بيجيب أسعار حقيقية
+pnpm check:provider
+
+# 6) التشغيل
+pnpm dev                    # http://localhost:3000
 ```
 
-بدون مفتاح المزوّد يعمل المشروع كاملًا بالبيانات التجريبية.
+- `pnpm dev` يشغّل Express + Vite مع HMR (تعديل الواجهة يظهر فورًا).
+- للتشغيل بشكل الإنتاج: `pnpm build && pnpm start`.
+- بدون مفتاح يعمل المشروع كاملًا بالبيانات التجريبية (البانر يوضّح ذلك بوضوح).
+- بعد التشغيل، افتح `http://localhost:3000/api/market-prices?debug=1` للتأكد أن `source` بقى `dahab-elyoum`.
+
+**مشاكل شائعة**
+
+| العرض | السبب والحل |
+| --- | --- |
+| `pnpm: command not found` | `corepack enable` أو `npm i -g pnpm@10` |
+| `Unsupported engine` / أخطاء بناء | نسخة Node قديمة — استخدم 22+ (`node -v`) |
+| الأسعار تجريبية رغم وجود المفتاح | شغّل `pnpm check:provider` واقرأ `lastError`؛ تأكد أن `.env` في جذر المشروع وأن القيمة بدون مسافات أو علامات تنصيص |
+| `EADDRINUSE` | البورت 3000 مشغول: `PORT=3001 pnpm dev` (PowerShell: `$env:PORT=3001; pnpm dev`) |
+
+> أوامر `dev` و`start` تستخدم `cross-env`، فهي تعمل على Windows (cmd/PowerShell) مثل macOS وLinux.
 
 ## المتغيرات البيئية
 

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import helmet from "helmet";
 import path from "node:path";
 import { publicOrigin, withOrigin } from "./origin";
+import { pricePageSlugs } from "./seoPages";
 
 /** رؤوس أمان + ضغط. التضمين في iframe مسموح (معاينات/بوابات) عن قصد. */
 export function applySecurity(app: Express): void {
@@ -87,12 +88,27 @@ export function serveStatic(app: Express): void {
 
 export function robotsTxt(req: Request): string {
   const origin = publicOrigin(req);
-  return ["User-agent: *", "Allow: /", "", `Sitemap: ${origin}/sitemap.xml`, ""].join("\n");
+  return [
+    "User-agent: *",
+    "Allow: /",
+    "Disallow: /api/",
+    "",
+    `Sitemap: ${origin}/sitemap.xml`,
+    "",
+  ].join("\n");
 }
 
 export function sitemapXml(req: Request): string {
   const origin = publicOrigin(req);
   const today = new Date().toISOString().slice(0, 10);
+  const pages = pricePageSlugs().map(slug => [
+    "  <url>",
+    `    <loc>${origin}/${slug}</loc>`,
+    `    <lastmod>${today}</lastmod>`,
+    "    <changefreq>hourly</changefreq>",
+    "    <priority>0.8</priority>",
+    "  </url>",
+  ]);
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
@@ -102,6 +118,7 @@ export function sitemapXml(req: Request): string {
     "    <changefreq>hourly</changefreq>",
     "    <priority>1.0</priority>",
     "  </url>",
+    ...pages.flat(),
     "</urlset>",
     "",
   ].join("\n");

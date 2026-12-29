@@ -1,5 +1,6 @@
 import { demoMarketPrices, type MarketPricesPayload } from "@shared/marketPrices";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 const STORAGE_KEY = "abdullahgold:auto-refresh";
 const FALLBACK_INTERVAL_SECONDS = 60;
@@ -60,6 +61,10 @@ export function useMarketPrices(): UseMarketPricesResult {
         signal: controller.signal,
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (response.headers.get("X-Refresh-Throttled") === "1") {
+        const seconds = Number(response.headers.get("Retry-After") || "0") || 0;
+        toast.info(`الأسعار محدّثة للتو — جرّب التحديث بعد ${seconds || 15} ثانية`, { id: "refresh-throttled" });
+      }
       const payload = (await response.json()) as MarketPricesPayload;
       if (!mountedRef.current || controller.signal.aborted) return;
       setPrices(payload);

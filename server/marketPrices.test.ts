@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getMarketPrices,
   getMarketPricesDebug,
+  providerGapRemainingSeconds,
   resetMarketPricesForTests,
 } from "./marketPrices";
 
@@ -36,6 +37,11 @@ function buildFixture(goldSell = 6400): Fixture {
     },
     "/v1/gold/world": { data: { ask: 3160 } },
   };
+}
+
+/** يسمح بنداءات مزوّد متتالية في الاختبارات التي تختبر منطق المزوّد نفسه. */
+function allowProviderBurst() {
+  vi.stubEnv("PROVIDER_MIN_GAP_SECONDS", "0");
 }
 
 function mockProvider(fixture: Fixture) {
@@ -117,6 +123,7 @@ describe("market prices provider", () => {
   });
 
   it("bypasses the cache when a manual refresh is requested", async () => {
+    allowProviderBurst();
     vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
     mockProvider(buildFixture());
 
@@ -127,6 +134,7 @@ describe("market prices provider", () => {
   });
 
   it("keeps the last good reading (stale) when the provider goes down", async () => {
+    allowProviderBurst();
     vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
     mockProvider(buildFixture(6400));
     const good = await getMarketPrices();
@@ -169,6 +177,7 @@ describe("market prices provider", () => {
   });
 
   it("backs off exponentially while the provider keeps failing", async () => {
+    allowProviderBurst();
     vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
     failingProvider();
 
@@ -187,6 +196,7 @@ describe("market prices provider", () => {
   });
 
   it("builds a real spark series from successive successful readings", async () => {
+    allowProviderBurst();
     vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
     mockProvider(buildFixture(6400));
     const first = await getMarketPrices();
@@ -198,5 +208,39 @@ describe("market prices provider", () => {
     expect(second.gold[0].spark).toEqual([6400, 6450]);
     // الفضة ما اتغيرتش، فنقطة واحدة لا تكفي لرسم شارت
     expect(second.silver[0].spark).toBeUndefined();
+  });
+
+  it("throttles manual refreshes inside the mandatory provider gap", async () => {
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    const fetchMock = mockProvider(buildFixture(6400));
+
+    const first = await getMarketPrices();
+    const throttled = await getMarketPrices({ force: true });
+
+    // نفس قراءة المزوّد رغم طلب التحديث القسري
+    expect(getMarketPricesDebug().providerRequests).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(throttled.freshness.status).toBe("stale");
+    expect(throttled.gold[0].sell).toBe(first.gold[0].sell);
+    expect(providerGapRemainingSeconds()).toBeGreaterThan(0);
+  });
+
+  it("allows a provider call again once the gap elapses", async () => {
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    vi.stubEnv("PROVIDER_MIN_GAP_SECONDS", "15");
+    mockProvider(buildFixture(6400));
+    await getMarketPrices();
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.now() + 16_000);
+      expect(providerGapRemainingSeconds()).toBe(0);
+      mockProvider(buildFixture(6500));
+      const refreshed = await getMarketPrices({ force: true });
+      expect(getMarketPricesDebug().providerRequests).toBe(2);
+      expect(refreshed.gold[0].sell).toBe(6500);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

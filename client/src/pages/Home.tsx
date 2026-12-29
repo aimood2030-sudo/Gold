@@ -231,18 +231,18 @@ export default function Home() {
           <div id="calculator" className="tool-panel calculator-panel">
             <div className="tool-heading"><div><span className="section-kicker">06 / الحاسبة</span><h2>حاسبة الجنيه والسبائك</h2><p>المصنعية والدمغة تُضاف للجرام، والضريبة على المصنعية فقط.</p></div><Calculator size={28} /></div>
 
-            <div className="calc-tabs">
-              <button className={barType === "bar" ? "active" : ""} onClick={() => setBarType("bar")}>سبيكة 24K</button>
-              <button className={barType === "coin" ? "active" : ""} onClick={() => setBarType("coin")}>جنيه 21K</button>
+            <div className="calc-tabs" role="group" aria-label="نوع الذهب">
+              <button type="button" aria-pressed={barType === "bar"} className={barType === "bar" ? "active" : ""} onClick={() => setBarType("bar")}>سبيكة 24K</button>
+              <button type="button" aria-pressed={barType === "coin"} className={barType === "coin" ? "active" : ""} onClick={() => setBarType("coin")}>جنيه 21K</button>
             </div>
-            <div className="calc-tabs calc-tabs-side">
-              <button className={side === "buy" ? "active" : ""} onClick={() => setSide("buy")}>أنا بشتري</button>
-              <button className={side === "sell" ? "active" : ""} onClick={() => setSide("sell")}>أنا ببيع</button>
+            <div className="calc-tabs calc-tabs-side" role="group" aria-label="نوع العملية">
+              <button type="button" aria-pressed={side === "buy"} className={side === "buy" ? "active" : ""} onClick={() => setSide("buy")}>أنا بشتري</button>
+              <button type="button" aria-pressed={side === "sell"} className={side === "sell" ? "active" : ""} onClick={() => setSide("sell")}>أنا ببيع</button>
             </div>
 
-            <div className="calc-tabs calc-tabs-side">
-              <button className={calcMode === "weight" ? "active" : ""} onClick={() => setCalcMode("weight")}>عندي وزن</button>
-              <button className={calcMode === "budget" ? "active" : ""} onClick={() => setCalcMode("budget")}>عندي مبلغ</button>
+            <div className="calc-tabs calc-tabs-side" role="group" aria-label="طريقة الحساب">
+              <button type="button" aria-pressed={calcMode === "weight"} className={calcMode === "weight" ? "active" : ""} onClick={() => setCalcMode("weight")}>عندي وزن</button>
+              <button type="button" aria-pressed={calcMode === "budget"} className={calcMode === "budget" ? "active" : ""} onClick={() => setCalcMode("budget")}>عندي مبلغ</button>
             </div>
 
             {calcMode === "weight" ? (
@@ -321,7 +321,15 @@ export default function Home() {
             <p>الأسعار معروضة للاسترشاد فقط وقد تتأخر أو تختلف عن السوق المحلي، وليست نصيحة استثمارية أو عرضًا ملزمًا للبيع أو الشراء. تأكد من السعر النهائي والمصنعية والدمغة مع التاجر قبل أي عملية.</p>
           </div>
         </div>
-<div className="container footer-inner"><div className="footer-brand"><span className="brand-mark"><span>ع</span></span><div><strong>عبدالله عباس</strong><small>لوحة أسعار واضحة للسوق</small></div></div><div className="footer-right"><span><Activity size={15} /> تحديث مستمر</span><span>© 2026 عبدالله عباس</span></div></div></footer>
+<div className="container footer-pages">
+          <span>صفحات الأسعار:</span>
+          <a href="/gold-24">عيار 24</a>
+          <a href="/gold-21">عيار 21</a>
+          <a href="/gold-18">عيار 18</a>
+          <a href="/gold-coin">الجنيه الذهب</a>
+          <a href="/dollar">الدولار</a>
+        </div>
+        <div className="container footer-inner"><div className="footer-brand"><span className="brand-mark"><span>ع</span></span><div><strong>عبدالله عباس</strong><small>لوحة أسعار واضحة للسوق</small></div></div><div className="footer-right"><span><Activity size={15} /> تحديث مستمر</span><span>© 2026 عبدالله عباس</span></div></div></footer>
     </div>
   );
 }

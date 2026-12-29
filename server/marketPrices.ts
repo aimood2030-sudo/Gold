@@ -28,6 +28,13 @@ const HISTORY_MIN_GAP_MS = 5 * 60 * 1000;
 const FAILURE_COOLDOWN_MS = 15_000;
 /** أقصى تهدئة تصاعدية عند استمرار الفشل (10 دقائق). */
 const MAX_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
+/**
+ * أقل فاصل بين أي قراءتين متتاليتين من المزوّد، مهما طلب العميل `?refresh=1`.
+ * حماية مباشرة لكوتة المزوّد من أي بوت أو زر تحديث متكرر.
+ */
+const DEFAULT_PROVIDER_MIN_GAP_SECONDS = 15;
+/** أقصى عدد طلبات مزوّد في الساعة (شبكة أمان إضافية للكوتة). */
+const PROVIDER_HOURLY_LIMIT = 240;
 
 type CacheState = {
   payload: MarketPricesPayload;
@@ -55,6 +62,8 @@ const historyStamps = new Map<string, number>();
 type FreshListener = (payload: MarketPricesPayload) => void;
 const freshListeners = new Set<FreshListener>();
 let lastRequestAt = 0;
+let lastProviderCallAt = 0;
+let providerCallsThisHour: number[] = [];
 
 export function onFreshReading(listener: FreshListener): () => void {
   freshListeners.add(listener);
@@ -97,6 +106,38 @@ export function cacheTtlSeconds(): number {
 /** الفاصل اللي بننصح بيه المتصفح: مش أقل من 30 ثانية حتى لا يضرب الكاش بلا فايدة. */
 export function autoRefreshSeconds(): number {
   return Math.max(30, cacheTtlSeconds());
+}
+
+export function providerMinGapSeconds(): number {
+  const raw = Number(process.env.PROVIDER_MIN_GAP_SECONDS);
+  if (!Number.isFinite(raw) || raw < 0) return DEFAULT_PROVIDER_MIN_GAP_SECONDS;
+  return Math.min(Math.round(raw), 300);
+}
+
+function providerGapMs(): number {
+  return providerMinGapSeconds() * 1000;
+}
+
+/** الثواني المتبقية قبل السماح بنداء جديد للمزوّد (0 = مسموح الآن). */
+export function providerGapRemainingSeconds(): number {
+  if (!lastProviderCallAt) return 0;
+  const remaining = providerGapMs() - (Date.now() - lastProviderCallAt);
+  return remaining > 0 ? Math.ceil(remaining / 1000) : 0;
+}
+
+function hourlyBudgetLeft(now: number): number {
+  providerCallsThisHour = providerCallsThisHour.filter(stamp => now - stamp < 60 * 60 * 1000);
+  return PROVIDER_HOURLY_LIMIT - providerCallsThisHour.length;
+}
+
+/** حجز مكان لنداء مزوّد: يفشل لو الفاصل الزمني أو الحد الساعي لم يُستوفَ. */
+function reserveProviderCall(): boolean {
+  const now = Date.now();
+  if (lastProviderCallAt && now - lastProviderCallAt < providerGapMs()) return false;
+  if (hourlyBudgetLeft(now) <= 0) return false;
+  lastProviderCallAt = now;
+  providerCallsThisHour.push(now);
+  return true;
 }
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -240,6 +281,8 @@ async function fetchFromProvider(): Promise<ProviderSnapshot> {
 
 async function revalidate(): Promise<CacheState | null> {
   if (inflight) return inflight;
+  // لا نبدأ إلا بعد استحقاق الفاصل الزمني والحد الساعي (النداء يتخطى الكاش فقط، لا الحماية)
+  if (!reserveProviderCall()) return cache;
   inflight = (async (): Promise<CacheState | null> => {
     try {
       const snapshot = await fetchFromProvider();
@@ -337,6 +380,12 @@ export async function getMarketPrices(options: GetMarketPricesOptions = {}): Pro
     return { ...payload, sourceLabel: "تعذر الاتصال بمزوّد الأسعار — تُعرض بيانات تجريبية" };
   }
 
+  // حتى مع ?refresh=1: لا نداء مزوّد قبل انتهاء الفاصل الزمني أو نفاد الحد الساعي
+  if (providerGapRemainingSeconds() > 0 || hourlyBudgetLeft(Date.now()) <= 0) {
+    if (cache) return decorate(cache, "stale");
+    return { ...demoFallback("unavailable"), sourceLabel: "الأسعار قيد التحديث — أعد المحاولة بعد لحظات" };
+  }
+
   if (cache) {
     // عندنا بيانات صالحة للعرض: نخدمها فورًا ونحدّث في الخلفية بدون تعطيل المستخدم.
     const pending = revalidate();
@@ -371,6 +420,12 @@ export type MarketPricesDebug = {
   /** الثواني المتبقية قبل السماح بمحاولة جديدة بعد فشل متكرر (0 = لا يوجد توقف) */
   failureCooldownSeconds: number;
   consecutiveFailures: number;
+  /** أقل فاصل مسموح بين قراءتين من المزوّد */
+  providerMinGapSeconds: number;
+  /** الثواني المتبقية قبل السماح بنداء مزوّد جديد */
+  providerGapRemainingSeconds: number;
+  /** عدد نداءات المزوّد في آخر ساعة (الحد 240) */
+  providerCallsLastHour: number;
 };
 
 export function getMarketPricesDebug(): MarketPricesDebug {
@@ -389,6 +444,9 @@ export function getMarketPricesDebug(): MarketPricesDebug {
     failureCooldownSeconds:
       lastFailureAt > 0 && inFailureCooldown() ? Math.max(0, Math.ceil((failureBackoffMs() - (Date.now() - lastFailureAt)) / 1000)) : 0,
     consecutiveFailures,
+    providerMinGapSeconds: providerMinGapSeconds(),
+    providerGapRemainingSeconds: providerGapRemainingSeconds(),
+    providerCallsLastHour: PROVIDER_HOURLY_LIMIT - hourlyBudgetLeft(Date.now()),
   };
 }
 
@@ -399,6 +457,8 @@ export function resetMarketPricesForTests(): void {
   lastError = null;
   lastFailureAt = 0;
   lastRequestAt = 0;
+  lastProviderCallAt = 0;
+  providerCallsThisHour = [];
   consecutiveFailures = 0;
   providerRequests = 0;
   providerFailures = 0;

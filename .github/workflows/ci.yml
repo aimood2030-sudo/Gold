@@ -58,4 +58,10 @@ jobs:
           curl -fsS http://127.0.0.1:3100/ | grep -q 'manifest.webmanifest'
           curl -fsS http://127.0.0.1:3100/robots.txt | grep -q 'Sitemap:'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/no-such-page)" = "404"
+          # صفحات الأسعار المبنية على السيرفر + sitemap + حماية التحديث اليدوي
+          curl -fsS http://127.0.0.1:3100/gold-21 | grep -q '"@type":"FAQPage"'
+          test "$(curl -s http://127.0.0.1:3100/sitemap.xml | grep -c '<loc>')" -ge 6
+          curl -s -o /dev/null -D /tmp/refresh.txt "http://127.0.0.1:3100/api/market-prices?refresh=1"
+          curl -s -o /dev/null -D /tmp/refresh2.txt "http://127.0.0.1:3100/api/market-prices?refresh=1"
+          grep -qi 'x-refresh-throttled: 1' /tmp/refresh2.txt
           echo "smoke ok"

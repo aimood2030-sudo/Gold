@@ -3,9 +3,19 @@ import express from "express";
 import { createServer } from "http";
 import path from "node:path";
 import { alertsStatus, evaluateAlerts, registerAlertRoutes } from "../alerts";
-import { getMarketPrices, getMarketPricesDebug, msSinceLastPriceRequest, notePriceRequest, onFreshReading } from "../marketPrices";
+import {
+  getMarketPrices,
+  getMarketPricesDebug,
+  msSinceLastPriceRequest,
+  notePriceRequest,
+  onFreshReading,
+  providerGapRemainingSeconds,
+} from "../marketPrices";
 import { getHistory, getHistoryStatus, historyDir, recordSample } from "../priceHistory";
 import { applySecurity, robotsTxt, runStartupChecks, serveStatic, sitemapXml, type Diagnostics } from "./http";
+import { publicOrigin } from "./origin";
+import { rateLimitMiddleware } from "./rateLimit";
+import { PRICE_PAGES, renderPricePage } from "./seoPages";
 
 const isDevelopment = process.env.NODE_ENV === "development";
 
@@ -71,12 +81,23 @@ async function startServer() {
     });
   });
 
+  // حد طلبات عام على مسارات الأسعار: يمنع البوت من إغراق السيرفر.
+  // (حماية كوتة المزوّد نفسها مضمونة داخل marketPrices عبر فاصل إجباري وحد ساعي.)
+  const pricesLimiter = rateLimitMiddleware({ windowMs: 60_000, max: 120, name: "prices" });
+
   // ?refresh=1 يتجاهل الكاش الحديث (زر التحديث اليدوي) · ?debug=1 يضيف تشخيص المزوّد
-  app.get("/api/market-prices", async (req, res) => {
+  app.get("/api/market-prices", pricesLimiter, async (req, res) => {
     res.set("Cache-Control", "no-store");
     notePriceRequest();
     try {
-      const payload = await getMarketPrices({ force: req.query.refresh === "1" });
+      const wantsRefresh = req.query.refresh === "1";
+      const gapRemaining = providerGapRemainingSeconds();
+      if (wantsRefresh && gapRemaining > 0) {
+        // التحديث اليدوي محترم للفاصل الإجباري: نرجع آخر قراءة ونبلغ المتصفح بالانتظار
+        res.set("X-Refresh-Throttled", "1");
+        res.set("Retry-After", String(gapRemaining));
+      }
+      const payload = await getMarketPrices({ force: wantsRefresh });
       if (req.query.debug === "1") {
         res.json({ ...payload, debug: getMarketPricesDebug() });
         return;
@@ -89,7 +110,7 @@ async function startServer() {
   });
 
   // سجل الأسعار للشارتات: ?range=1d | 7d | 30d
-  app.get("/api/market-prices/history", async (req, res) => {
+  app.get("/api/market-prices/history", pricesLimiter, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
       const range = typeof req.query.range === "string" ? req.query.range : "1d";
@@ -101,6 +122,24 @@ async function startServer() {
   });
 
   registerAlertRoutes(app);
+
+  // صفحات أسعار مبنية على السيرفر (SEO): عنوان ووصف ومحتوى مستقل لكل مؤشر،
+  // وتُكاش 60 ثانية حتى لا نضرب المزوّد مع كل زيارة من جوجل.
+  const pageLimiter = rateLimitMiddleware({ windowMs: 60_000, max: 240, name: "seo-pages" });
+  for (const page of PRICE_PAGES) {
+    app.get(`/${page.slug}`, pageLimiter, async (req, res) => {
+      try {
+        const payload = await getMarketPrices();
+        res
+          .type("html")
+          .set("Cache-Control", "public, max-age=60, stale-while-revalidate=300")
+          .send(renderPricePage(page, payload, publicOrigin(req)));
+      } catch (error) {
+        console.error(`[SEO] failed to render /${page.slug}:`, error);
+        res.redirect(302, "/");
+      }
+    });
+  }
 
   // SEO: يُولَّد وقت الطلب حتى يعمل مع أي دومين بدون إعادة بناء
   app.get("/robots.txt", (req, res) => {

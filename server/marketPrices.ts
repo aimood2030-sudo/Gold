@@ -25,7 +25,9 @@ const HISTORY_LIMIT = 30;
 /** لا نسجّل نقطة جديدة إلا لو السعر اتغير أو عدّت المدة دي. */
 const HISTORY_MIN_GAP_MS = 5 * 60 * 1000;
 /** بعد فشل متكرر، نمنع «عاصفة» نداءات على مزوّد واقع: نتوقف عن المحاولة للمدة دي. */
-const FAILURE_COOLDOWN_MS = 10_000;
+const FAILURE_COOLDOWN_MS = 15_000;
+/** أقصى تهدئة تصاعدية عند استمرار الفشل (10 دقائق). */
+const MAX_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
 
 type CacheState = {
   payload: MarketPricesPayload;
@@ -41,12 +43,42 @@ let cache: CacheState | null = null;
 let inflight: Promise<CacheState | null> | null = null;
 let lastError: string | null = null;
 let lastFailureAt = 0;
+let consecutiveFailures = 0;
 let providerRequests = 0;
 let providerFailures = 0;
 let lastProviderStatus: number | null = null;
 
 const history = new Map<string, number[]>();
 const historyStamps = new Map<string, number>();
+
+/** مستمعون يُبلَّغون بكل قراءة ناجحة جديدة (السجل السعري + تنبيهات الأسعار). */
+type FreshListener = (payload: MarketPricesPayload) => void;
+const freshListeners = new Set<FreshListener>();
+let lastRequestAt = 0;
+
+export function onFreshReading(listener: FreshListener): () => void {
+  freshListeners.add(listener);
+  return () => freshListeners.delete(listener);
+}
+
+/** لتتبع وجود نشاط فعلي على الموقع قبل استهلاك كوتة المزوّد. */
+export function notePriceRequest(): void {
+  lastRequestAt = Date.now();
+}
+
+export function msSinceLastPriceRequest(): number {
+  return lastRequestAt ? Date.now() - lastRequestAt : Number.POSITIVE_INFINITY;
+}
+
+function notifyFresh(payload: MarketPricesPayload): void {
+  for (const listener of freshListeners) {
+    try {
+      listener(payload);
+    } catch (error) {
+      console.warn("[MarketPrices] fresh listener failed:", error instanceof Error ? error.message : error);
+    }
+  }
+}
 
 function hasApiKey(): boolean {
   return Boolean(process.env.DAHAB_ELYOUM_API_KEY);
@@ -222,12 +254,18 @@ async function revalidate(): Promise<CacheState | null> {
       };
       lastError = null;
       lastFailureAt = 0;
+      consecutiveFailures = 0;
+      notifyFresh(cache.payload);
       return cache;
     } catch (error) {
       providerFailures += 1;
+      consecutiveFailures += 1;
       lastFailureAt = Date.now();
       lastError = error instanceof Error ? error.message : String(error);
-      console.warn("[MarketPrices] provider refresh failed:", lastError);
+      // نتجنب إغراق السجل: أول فشل ثم كل 10 محاولات
+      if (consecutiveFailures === 1 || consecutiveFailures % 10 === 0) {
+        console.warn(`[MarketPrices] provider refresh failed (x${consecutiveFailures}):`, lastError);
+      }
       return null;
     } finally {
       inflight = null;
@@ -271,8 +309,14 @@ export type GetMarketPricesOptions = {
   force?: boolean;
 };
 
+/** تهدئة تصاعدية: 15 ث → 30 → 60 … بحد أقصى 10 دقائق. */
+export function failureBackoffMs(): number {
+  const exponent = Math.min(6, Math.max(0, consecutiveFailures - 1));
+  return Math.min(MAX_FAILURE_COOLDOWN_MS, FAILURE_COOLDOWN_MS * 2 ** exponent);
+}
+
 function inFailureCooldown(): boolean {
-  return lastFailureAt > 0 && Date.now() - lastFailureAt < FAILURE_COOLDOWN_MS;
+  return lastFailureAt > 0 && Date.now() - lastFailureAt < failureBackoffMs();
 }
 
 export async function getMarketPrices(options: GetMarketPricesOptions = {}): Promise<MarketPricesPayload> {
@@ -326,6 +370,7 @@ export type MarketPricesDebug = {
   historyPoints: number;
   /** الثواني المتبقية قبل السماح بمحاولة جديدة بعد فشل متكرر (0 = لا يوجد توقف) */
   failureCooldownSeconds: number;
+  consecutiveFailures: number;
 };
 
 export function getMarketPricesDebug(): MarketPricesDebug {
@@ -341,7 +386,9 @@ export function getMarketPricesDebug(): MarketPricesDebug {
     providerRequests,
     providerFailures,
     historyPoints: [...history.values()].reduce((total, points) => total + points.length, 0),
-    failureCooldownSeconds: lastFailureAt > 0 && inFailureCooldown() ? Math.max(0, Math.ceil((FAILURE_COOLDOWN_MS - (Date.now() - lastFailureAt)) / 1000)) : 0,
+    failureCooldownSeconds:
+      lastFailureAt > 0 && inFailureCooldown() ? Math.max(0, Math.ceil((failureBackoffMs() - (Date.now() - lastFailureAt)) / 1000)) : 0,
+    consecutiveFailures,
   };
 }
 
@@ -351,6 +398,8 @@ export function resetMarketPricesForTests(): void {
   inflight = null;
   lastError = null;
   lastFailureAt = 0;
+  lastRequestAt = 0;
+  consecutiveFailures = 0;
   providerRequests = 0;
   providerFailures = 0;
   lastProviderStatus = null;

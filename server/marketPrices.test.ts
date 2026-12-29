@@ -168,6 +168,24 @@ describe("market prices provider", () => {
     expect(getMarketPricesDebug().providerRequests).toBe(1);
   });
 
+  it("backs off exponentially while the provider keeps failing", async () => {
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    failingProvider();
+
+    await getMarketPrices();
+    const first = getMarketPricesDebug();
+    expect(first.consecutiveFailures).toBe(1);
+    expect(first.failureCooldownSeconds).toBeGreaterThan(0);
+
+    // المحاولات القسرية تتجاوز التهدئة لكنها تزيدها للمرات القادمة
+    await getMarketPrices({ force: true });
+    await getMarketPrices({ force: true });
+    const third = getMarketPricesDebug();
+
+    expect(third.consecutiveFailures).toBe(3);
+    expect(third.failureCooldownSeconds).toBeGreaterThanOrEqual(first.failureCooldownSeconds);
+  });
+
   it("builds a real spark series from successive successful readings", async () => {
     vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
     mockProvider(buildFixture(6400));

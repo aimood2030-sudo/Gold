@@ -1,3 +1,4 @@
+import { AlertPanel } from "@/components/market/AlertPanel";
 import { MarketFreshnessBadge, Movement, SectionHeading, Sparkline } from "@/components/market/MarketAtoms";
 import { useMarketPrices } from "@/hooks/useMarketPrices";
 import type { MarketPriceRow } from "@shared/marketPrices";
@@ -18,7 +19,12 @@ import {
   TrendingUp,
   Wifi,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+
+// recharts ثقيلة (~600KB) → تُحمَّل عند الحاجة فقط بدل تأخير أول رسم للصفحة
+const PriceHistoryPanel = lazy(() =>
+  import("@/components/market/PriceHistoryPanel").then(module => ({ default: module.PriceHistoryPanel }))
+);
 
 const numberFormatter = new Intl.NumberFormat("en-EG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -83,6 +89,8 @@ export default function Home() {
             <a href="#gold" onClick={() => setMenuOpen(false)}>الذهب</a>
             <a href="#silver" onClick={() => setMenuOpen(false)}>الفضة</a>
             <a href="#currencies" onClick={() => setMenuOpen(false)}>العملات</a>
+            <a href="#history" onClick={() => setMenuOpen(false)}>حركة السعر</a>
+            <a href="#alerts" onClick={() => setMenuOpen(false)}>التنبيهات</a>
             <a href="#gap" onClick={() => setMenuOpen(false)}>الفجوة السعرية</a>
             <a href="#ounce" onClick={() => setMenuOpen(false)}>الأوقية</a>
             <a href="#calculator" onClick={() => setMenuOpen(false)}>الحاسبة</a>
@@ -183,6 +191,18 @@ export default function Home() {
           </div>
         </section>
 
+        <Suspense
+          fallback={
+            <div className="container history-section">
+              <div className="chart-empty">
+                <strong>جارِ تحميل الشارت...</strong>
+              </div>
+            </div>
+          }
+        >
+          <PriceHistoryPanel refreshToken={lastFetchedAt ?? undefined} />
+        </Suspense>
+
         <section className="container split-section">
           <div id="silver" className="sub-panel">
             <SectionHeading kicker="02 / الفضة" title="أسعار الفضة" hint="للجرام" freshness={prices.freshness} now={now} />
@@ -218,6 +238,8 @@ export default function Home() {
           <div className="bank-table"><div className="bank-header"><span>العملة</span><span>سعر البيع</span><span>سعر الشراء</span><span>الحركة</span></div>{selectedCurrency.map(row => <div className="bank-row" key={row.label}><div><Landmark size={16} /><strong>{row.label}</strong></div><strong>{money(row.sell)}</strong><span>{money(row.buy)}</span><Movement row={row} compact /></div>)}</div>
           <div className="bank-note"><Scale size={14} /> المقارنة استرشادية، وتختلف الأسعار حسب البنك ووقت التنفيذ.</div>
         </section>
+
+        <AlertPanel priceRows={[...prices.gold, ...prices.silver, ...prices.currencies]} />
 
         <section id="news" className="container news-section">
           <SectionHeading kicker="08 / الأخبار" title="أخبار الذهب" hint="ملخصات قصيرة لحركة السوق" freshness={prices.freshness} now={now} />

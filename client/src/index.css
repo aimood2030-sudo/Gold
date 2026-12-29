@@ -122,3 +122,57 @@ button { border: 0; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
 }
+
+/* ==========================================================================
+   سجل الأسعار (شارت حقيقي) + تنبيهات Push
+   ========================================================================== */
+.history-section { padding-bottom: 76px; }
+.history-panel { padding: 20px 22px 26px; background: linear-gradient(145deg, #151412, #111113); border: 1px solid rgba(217, 164, 65, .2); border-radius: 8px; }
+.range-tabs, .series-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.range-tabs button, .series-tabs button { padding: 7px 12px; border-radius: 999px; background: #0d0d0f; border: 1px solid rgba(255, 255, 255, .09); color: #968e81; font-size: 11px; cursor: pointer; transition: color .18s ease, background .18s ease, border-color .18s ease; }
+.range-tabs button:hover, .series-tabs button:hover { color: #e2b75b; border-color: rgba(217, 164, 65, .5); }
+.range-tabs button.active, .series-tabs button.active { background: #d9a441; border-color: #d9a441; color: #201708; font-weight: 700; }
+.series-tabs { margin-bottom: 18px; }
+.chart-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+.chart-stats > div { padding: 12px 14px; background: #121214; border: 1px solid rgba(255, 255, 255, .07); border-radius: 6px; }
+.chart-stats span { display: block; margin-bottom: 6px; color: #8d867a; font-size: 10px; }
+.chart-stats strong { color: #e8c775; font-size: 17px; font-variant-numeric: tabular-nums; }
+.chart-stats strong.is-up { color: #70bf91; }
+.chart-stats strong.is-down { color: #df7777; }
+.chart-wrap { width: 100%; }
+.chart-empty { display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; min-height: 220px; padding: 24px; text-align: center; color: #9c968b; border: 1px dashed rgba(217, 164, 65, .25); border-radius: 6px; }
+.chart-empty strong { color: #e0c88f; font-size: 14px; }
+.chart-empty p { max-width: 520px; margin: 0; font-size: 11px; line-height: 1.9; }
+
+.alerts-section { padding-bottom: 76px; }
+.alert-panel { padding: 22px; background: linear-gradient(145deg, #151412, #111113); border: 1px solid rgba(217, 164, 65, .2); border-radius: 8px; }
+.alert-form { display: grid; grid-template-columns: 1.1fr 1.1fr 1fr auto; gap: 12px; align-items: end; }
+.alert-primary { display: inline-flex; align-items: center; gap: 8px; padding: 11px 16px; border-radius: 6px; background: #d9a441; color: #19130a; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.alert-primary:hover { background: #efc76a; }
+.alert-primary:disabled { opacity: .7; cursor: wait; }
+.alert-current { margin: 12px 0 0; color: #8d867a; font-size: 11px; }
+.alert-current strong { color: #e8c775; font-variant-numeric: tabular-nums; }
+.alert-list { display: flex; flex-direction: column; gap: 8px; margin: 16px 0 0; padding: 0; list-style: none; }
+.alert-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; background: #121214; border: 1px solid rgba(255, 255, 255, .07); border-radius: 6px; color: #d8cbb0; font-size: 12px; }
+.alert-rule { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.alert-rule svg { color: #d9a441; }
+.alert-list button { padding: 4px; background: transparent; color: #9a938a; cursor: pointer; }
+.alert-list button:hover { color: #df7777; }
+.alert-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.alert-actions button { display: inline-flex; align-items: center; gap: 7px; padding: 9px 13px; border: 1px solid rgba(217, 164, 65, .3); border-radius: 5px; background: transparent; color: #d5b578; font-size: 11px; cursor: pointer; }
+.alert-actions button:hover { border-color: rgba(217, 164, 65, .6); }
+.alert-actions button.is-muted { border-color: rgba(255, 255, 255, .12); color: #8d867a; }
+.alert-note { display: flex; gap: 12px; align-items: flex-start; color: #c9a15a; font-size: 12px; }
+.alert-note p { margin: 6px 0 0; color: #8d867a; font-size: 11px; line-height: 1.8; }
+.alert-message { margin: 14px 0 0; font-size: 11px; }
+.alert-message.is-ok { color: #70bf91; }
+.alert-message.is-error { color: #e0a0a0; }
+
+@media (max-width: 850px) {
+  .alert-form { grid-template-columns: 1fr 1fr; }
+  .chart-stats { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 620px) {
+  .alert-form { grid-template-columns: 1fr; }
+  .history-panel, .alert-panel { padding: 16px; }
+}

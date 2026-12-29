@@ -2,6 +2,9 @@
 **/node_modules
 .pnpm-store/
 
+# Local runtime data (price history, push subscriptions, VAPID keys)
+data/
+
 # Build outputs
 dist/
 build/

@@ -1,0 +1,38 @@
+name: Provider key check
+
+# تشغيل يدوي فقط — لا يستهلك كوتة المزوّد تلقائيًا.
+# Actions → Provider key check → Run workflow
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: Verify Dahab Elyoum key
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Fail when the secret is missing
+        env:
+          KEY: ${{ secrets.DAHAB_ELYOUM_API_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::السر DAHAB_ELYOUM_API_KEY غير مضبوط. أضفه من Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+
+      # نفس مسار كود الإنتاج: يفشل لو رجعت بيانات تجريبية بدل أسعار حقيقية.
+      - name: Check the provider with the real key
+        env:
+          DAHAB_ELYOUM_API_KEY: ${{ secrets.DAHAB_ELYOUM_API_KEY }}
+        run: pnpm check:provider

@@ -21,6 +21,8 @@ React + Vite + Tailwind في الواجهة، وExpress (REST) في الخلف،
 
 ## التشغيل على جهازك
 
+> محتاج تجربة سريعة خطوة بخطوة (Windows أو macOS) مع قائمة اختبارات جاهزة؟ راجع [`RUN-LOCAL.md`](./RUN-LOCAL.md).
+
 **المتطلبات:** Node.js 22 أو أحدث + pnpm 10.
 
 ```bash
@@ -104,6 +106,8 @@ pnpm check:provider
 ## الأوامر
 
 ```bash
+pnpm preflight  # فحص بيئة جهازك قبل التشغيل (Node, pnpm, .env, المفتاح, المنفذ)
+pnpm verify     # types + اختبارات + build في أمر واحد
 pnpm assets     # توليد الأيقونات وصورة المشاركة وmanifest (يُشغَّل تلقائيًا داخل Docker)
 pnpm dev        # تطوير (Express + Vite middleware)
 pnpm build      # بناء الواجهة + حزمة الخادم

@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "cross-env NODE_ENV=development tsx watch server/_core/index.ts",
     "check:provider": "tsx scripts/check-provider.ts",
+    "preflight": "node scripts/doctor.mjs",
+    "verify": "pnpm check && pnpm test && pnpm build",
     "assets": "node scripts/make-assets.mjs",
     "build": "vite build && esbuild server/_core/index.ts --platform=node --packages=external --bundle --splitting --format=esm --outdir=dist",
     "start": "cross-env NODE_ENV=production node dist/index.js",

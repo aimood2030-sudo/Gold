@@ -5,7 +5,7 @@
  *
  *   pnpm doctor
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -58,14 +58,54 @@ add(
   `Node.js ${process.versions.node}`,
   major >= 22 ? "" : "محتاج Node 22 أو أحدث — نزّله من nodejs.org"
 );
+if (major >= 26) {
+  add("info", "إصدار Node حديث جدًا", "لو ظهرت مشكلة غريبة في البناء، جرّب Node 22 LTS (أكثر إصدار متوافق)");
+}
 
-// 2) pnpm
-try {
-  const version = execFileSync("pnpm", ["-v"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  const pnpmMajor = Number(version.split(".")[0]);
-  add(pnpmMajor >= 10 ? "ok" : "warn", `pnpm ${version}`, pnpmMajor >= 10 ? "" : "المشروع متظبط على pnpm 10");
-} catch {
-  add("fail", "pnpm غير مثبّت", "شغّل: corepack enable  أو  npm install -g pnpm@10");
+// 2) pnpm — على Windows يكون pnpm.cmd، وexecFileSync مش بيشغّل .cmd من غير shell
+function detectPnpm() {
+  // أسرع وأدق طريق: لو السكربت نفسه شغّال عبر pnpm، الوكيل بيقولنا الإصدار
+  const agent = process.env.npm_config_user_agent || "";
+  const fromAgent = /pnpm\/(\d+\.\d+\.\d+[^\s]*)/.exec(agent);
+  if (fromAgent) return { version: fromAgent[1], source: "user-agent" };
+
+  const commands = process.platform === "win32" ? ["pnpm.cmd", "pnpm"] : ["pnpm"];
+  for (const command of commands) {
+    try {
+      const version = execFileSync(command, ["-v"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        shell: process.platform === "win32",
+        timeout: 15_000,
+      }).trim();
+      if (version) return { version, source: command };
+    } catch {
+      /* جرّب الأمر اللي بعده */
+    }
+  }
+  try {
+    const version = execSync("pnpm -v", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15_000 }).trim();
+    if (version) return { version, source: "shell" };
+  } catch {
+    /* غير مثبّت فعلًا */
+  }
+  return null;
+}
+
+const pnpm = detectPnpm();
+if (pnpm) {
+  const pnpmMajor = Number(pnpm.version.split(".")[0]);
+  add(
+    pnpmMajor >= 10 ? "ok" : "warn",
+    `pnpm ${pnpm.version}`,
+    pnpmMajor >= 10 ? "" : "المشروع متظبط على pnpm 10 — شغّل: corepack prepare pnpm@10.18.0 --activate"
+  );
+} else {
+  add(
+    "fail",
+    "pnpm غير مثبّت (أو مش في PATH)",
+    "شغّل: corepack enable ثم افتح نافذة طرفية جديدة — أو: npm install -g pnpm@10"
+  );
 }
 
 // 3) .env

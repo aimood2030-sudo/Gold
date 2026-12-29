@@ -127,7 +127,8 @@ pnpm start
 
 | المشكلة | الحل |
 | --- | --- |
-| `pnpm: command not found` | `corepack enable` أو `npm i -g pnpm@10` |
+| `pnpm: command not found` | `corepack enable` أو `npm i -g pnpm@10` — وبعدها **افتح نافذة طرفية جديدة** |
+| `preflight` بيقول «pnpm غير مثبّت» رغم إنه شغال | اتصلح في `scripts/doctor.mjs` (كان بيدوّر على `pnpm` من غير `.cmd` على Windows) — حدّث الفرع: `git pull` |
 | `EADDRINUSE` (المنفذ مشغول) | PowerShell: `$env:PORT=3001; pnpm dev` · bash: `PORT=3001 pnpm dev` |
 | الأسعار تجريبية رغم وجود المفتاح | شغّل `pnpm check:provider` واقرأ `lastError`؛ اتأكد إن `.env` في **جذر** المشروع وإن القيمة بدون مسافات أو علامات تنصيب |
 | `ERR_PNPM_BAD_PM_VERSION` | `corepack prepare pnpm@10.18.0 --activate` |

@@ -44,24 +44,48 @@ jobs:
       - name: Production build
         run: pnpm build
 
-      # يتأكد أن نقطة التشغيل نفسها تعمل: REST، الصفحة، robots، و404 حقيقية
+      # يتأكد أن نقطة التشغيل نفسها تعمل: REST، الصفحة، robots، 404، صفحات SEO، وحماية الكوتة
       - name: Smoke test server
+        env:
+          # مفتاح وهمي + عنوان غير متاح: نختبر مسار «مزوّد متعطّل» دون أي شبكة خارجية
+          DAHAB_ELYOUM_API_KEY: ci-smoke-key
+          DAHAB_ELYOUM_API_URL: http://127.0.0.1:9
         run: |
+          set -euo pipefail
           PORT=3100 DATA_DIR=/tmp/gold-ci NODE_ENV=production node dist/index.js &
           SRV=$!
           trap 'kill $SRV 2>/dev/null || true' EXIT
-          for i in $(seq 1 20); do
+          for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3100/api/health > /tmp/health.json; then break; fi
             sleep 1
           done
+          echo "::group::health"
+          cat /tmp/health.json
           grep -q '"status":"ok"' /tmp/health.json
+          echo "::endgroup::"
+
+          echo "::group::home"
           curl -fsS http://127.0.0.1:3100/ | grep -q 'manifest.webmanifest'
           curl -fsS http://127.0.0.1:3100/robots.txt | grep -q 'Sitemap:'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/no-such-page)" = "404"
-          # صفحات الأسعار المبنية على السيرفر + sitemap + حماية التحديث اليدوي
-          curl -fsS http://127.0.0.1:3100/gold-21 | grep -q '"@type":"FAQPage"'
+          echo "::endgroup::"
+
+          echo "::group::seo pages"
+          for slug in gold-24 gold-21 gold-18 gold-coin dollar; do
+            body=$(curl -fsS "http://127.0.0.1:3100/$slug")
+            echo "$body" | grep -q '"@type":"FAQPage"' || { echo "missing FAQPage on /$slug"; exit 1; }
+            echo "$body" | grep -q 'data-price="sell"' || { echo "missing price on /$slug"; exit 1; }
+          done
           test "$(curl -s http://127.0.0.1:3100/sitemap.xml | grep -c '<loc>')" -ge 6
-          curl -s -o /dev/null -D /tmp/refresh.txt "http://127.0.0.1:3100/api/market-prices?refresh=1"
+          echo "::endgroup::"
+
+          echo "::group::provider quota guard"
+          curl -s -o /dev/null -D /tmp/refresh1.txt "http://127.0.0.1:3100/api/market-prices?refresh=1"
           curl -s -o /dev/null -D /tmp/refresh2.txt "http://127.0.0.1:3100/api/market-prices?refresh=1"
+          cat /tmp/refresh2.txt
           grep -qi 'x-refresh-throttled: 1' /tmp/refresh2.txt
+          curl -s "http://127.0.0.1:3100/api/market-prices?debug=1" > /tmp/debug.json
+          grep -q '"providerRequests":1' /tmp/debug.json
+          echo "::endgroup::"
+
           echo "smoke ok"

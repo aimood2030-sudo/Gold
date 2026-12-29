@@ -24,6 +24,8 @@ const DEFAULT_TTL_SECONDS = 45;
 const HISTORY_LIMIT = 30;
 /** لا نسجّل نقطة جديدة إلا لو السعر اتغير أو عدّت المدة دي. */
 const HISTORY_MIN_GAP_MS = 5 * 60 * 1000;
+/** بعد فشل متكرر، نمنع «عاصفة» نداءات على مزوّد واقع: نتوقف عن المحاولة للمدة دي. */
+const FAILURE_COOLDOWN_MS = 10_000;
 
 type CacheState = {
   payload: MarketPricesPayload;
@@ -38,6 +40,7 @@ type ProviderSnapshot = Omit<MarketPricesPayload, "freshness">;
 let cache: CacheState | null = null;
 let inflight: Promise<CacheState | null> | null = null;
 let lastError: string | null = null;
+let lastFailureAt = 0;
 let providerRequests = 0;
 let providerFailures = 0;
 let lastProviderStatus: number | null = null;
@@ -218,9 +221,11 @@ async function revalidate(): Promise<CacheState | null> {
         lastSuccessAt: now,
       };
       lastError = null;
+      lastFailureAt = 0;
       return cache;
     } catch (error) {
       providerFailures += 1;
+      lastFailureAt = Date.now();
       lastError = error instanceof Error ? error.message : String(error);
       console.warn("[MarketPrices] provider refresh failed:", lastError);
       return null;
@@ -266,6 +271,10 @@ export type GetMarketPricesOptions = {
   force?: boolean;
 };
 
+function inFailureCooldown(): boolean {
+  return lastFailureAt > 0 && Date.now() - lastFailureAt < FAILURE_COOLDOWN_MS;
+}
+
 export async function getMarketPrices(options: GetMarketPricesOptions = {}): Promise<MarketPricesPayload> {
   if (!hasApiKey()) {
     const payload = demoFallback("unconfigured");
@@ -276,6 +285,13 @@ export async function getMarketPrices(options: GetMarketPricesOptions = {}): Pro
   const age = cache ? Date.now() - cache.fetchedAt : Infinity;
 
   if (cache && !options.force && age < ttl) return decorate(cache, "live");
+
+  // مزوّد واقع حديثًا: لا نعيد المحاولة في كل طلب (الزر اليدوي يتجاوز المهلة).
+  if (inFailureCooldown() && !options.force) {
+    if (cache) return decorate(cache, "stale");
+    const payload = demoFallback("unavailable");
+    return { ...payload, sourceLabel: "تعذر الاتصال بمزوّد الأسعار — تُعرض بيانات تجريبية" };
+  }
 
   if (cache) {
     // عندنا بيانات صالحة للعرض: نخدمها فورًا ونحدّث في الخلفية بدون تعطيل المستخدم.
@@ -308,6 +324,8 @@ export type MarketPricesDebug = {
   providerRequests: number;
   providerFailures: number;
   historyPoints: number;
+  /** الثواني المتبقية قبل السماح بمحاولة جديدة بعد فشل متكرر (0 = لا يوجد توقف) */
+  failureCooldownSeconds: number;
 };
 
 export function getMarketPricesDebug(): MarketPricesDebug {
@@ -323,6 +341,7 @@ export function getMarketPricesDebug(): MarketPricesDebug {
     providerRequests,
     providerFailures,
     historyPoints: [...history.values()].reduce((total, points) => total + points.length, 0),
+    failureCooldownSeconds: lastFailureAt > 0 && inFailureCooldown() ? Math.max(0, Math.ceil((FAILURE_COOLDOWN_MS - (Date.now() - lastFailureAt)) / 1000)) : 0,
   };
 }
 
@@ -331,6 +350,7 @@ export function resetMarketPricesForTests(): void {
   cache = null;
   inflight = null;
   lastError = null;
+  lastFailureAt = 0;
   providerRequests = 0;
   providerFailures = 0;
   lastProviderStatus = null;

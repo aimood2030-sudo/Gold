@@ -151,6 +151,23 @@ describe("market prices provider", () => {
     expect(payload.sourceLabel).toContain("تعذر");
   });
 
+  it("stops hammering a failing provider until the cooldown expires", async () => {
+    vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
+    const fetchMock = failingProvider();
+
+    const first = await getMarketPrices();
+    const callsAfterFirstAttempt = fetchMock.mock.calls.length;
+    const second = await getMarketPrices();
+
+    expect(first.source).toBe("demo");
+    expect(second.source).toBe("demo");
+    expect(callsAfterFirstAttempt).toBeGreaterThan(0);
+    // الطلب الثاني خلال مهلة التهدئة لا ينادي المزوّد إطلاقًا
+    expect(fetchMock.mock.calls.length).toBe(callsAfterFirstAttempt);
+    expect(getMarketPricesDebug().failureCooldownSeconds).toBeGreaterThan(0);
+    expect(getMarketPricesDebug().providerRequests).toBe(1);
+  });
+
   it("builds a real spark series from successive successful readings", async () => {
     vi.stubEnv("DAHAB_ELYOUM_API_KEY", "test-key");
     mockProvider(buildFixture(6400));
